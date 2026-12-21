@@ -11,6 +11,13 @@ import React, { memo, useMemo } from 'react';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import { isSafeHttpUrl } from '../../utils/youtube.ts';
+import {
+  resolveMascotId,
+  resolveMascotMood,
+  type MascotId,
+  type MascotMood,
+} from '../../utils/mascots.ts';
+import { MascotCallout } from './CompanionMascot.tsx';
 
 export interface MarkdownContentProps {
   content: string;
@@ -22,6 +29,7 @@ export interface MarkdownContentProps {
 
 type MdBlock =
   | { type: 'code'; lang: string; content: string }
+  | { type: 'mascot'; character: MascotId; mood: MascotMood; lines: string[] }
   | { type: 'math'; content: string }
   | { type: 'heading'; level: 1 | 2 | 3 | 4; content: string }
   | { type: 'hr' }
@@ -110,6 +118,24 @@ function parseMarkdownBlocks(raw: string): MdBlock[] {
     if (!line.trim()) {
       i += 1;
       continue;
+    }
+
+    // 1a) Companion mascot callout (:::nurif[wave] ... ::: or :::rafi[celebrate] ... :::)
+    const mascotOpen = line.match(/^\s*:::([A-Za-z]+)(?:\[([^\]]*)\])?\s*$/);
+    if (mascotOpen) {
+      const charId = resolveMascotId(mascotOpen[1]);
+      if (charId) {
+        const mood = resolveMascotMood(mascotOpen[2] || 'happy');
+        const bodyLines: string[] = [];
+        i += 1;
+        while (i < lines.length && !/^\s*:::\s*$/.test(lines[i])) {
+          bodyLines.push(lines[i]);
+          i += 1;
+        }
+        if (i < lines.length) i += 1;
+        blocks.push({ type: 'mascot', character: charId, mood, lines: bodyLines });
+        continue;
+      }
     }
 
     // 1b) Display math block ($$ ... $$ or \[ ... \])
@@ -226,6 +252,7 @@ function parseMarkdownBlocks(raw: string): MdBlock[] {
       i < lines.length &&
       lines[i].trim() !== '' &&
       !/^\s*```/.test(lines[i]) &&
+      !/^\s*:::[A-Za-z]+/.test(lines[i]) &&
       !/^\s*\$\$/.test(lines[i]) &&
       !/^\s*\\\[/.test(lines[i]) &&
       !HR_RE.test(lines[i]) &&
@@ -426,6 +453,18 @@ export const MarkdownContent = memo(function MarkdownContent({
                 <code>{block.content}</code>
               </pre>
             </div>
+          );
+        }
+
+        if (block.type === 'mascot') {
+          return (
+            <MascotCallout key={idx} character={block.character} mood={block.mood}>
+              {block.lines.map((ln, lineIdx) => (
+                <p key={lineIdx} className={lineIdx > 0 ? 'mt-1.5' : ''}>
+                  {inline(ln)}
+                </p>
+              ))}
+            </MascotCallout>
           );
         }
 

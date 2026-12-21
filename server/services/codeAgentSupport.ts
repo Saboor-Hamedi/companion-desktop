@@ -314,6 +314,11 @@ export function buildSystemPrompt(kind: TaskKind, hasAnyErrors: boolean): string
     '- DESIGN CRAFT: Use CSS custom properties for a cohesive palette, high-contrast readable typography, crisp button hover/active/focus states, subtle transitions, clean spacing, responsive desktop + mobile layout, and polished HUD/overlays.',
     '- Every DOM ID queried in `script.js` (`getElementById("X")`, `querySelector("#X")`) MUST match an exact `id="X"` present in `index.html` (or be null-guarded with `if (el)`). DOUBLE-CHECK every ID before closing `<file name="js">`.',
     '- Canvas games: crisp sizing without breaking logical coordinates, clamped `dt = Math.min(0.05, ...)` in `requestAnimationFrame`, clean `menu`/`playing`/`gameover` state machine, instant full state reset on restart, keyboard (`e.preventDefault()` on Arrows/Space + `canvas.tabIndex = 0`) + pointer/touch input, zero NaN physics or runaway entity arrays.',
+    '- OFFICIAL MASCOT KIT (`window.CompanionMascots` — auto-injected offline runtime): Our two startup characters for Muslim kids are **`nurif`** (Nurif — Warm Emerald Teal `#0F9D8A` + Lantern Gold `#F5B82E` Lantern Guide Bot; ideal for stories, Duas, Hijaiyah & gentle learning) and **`rafi`** (Rafi — Bright Mint-Emerald `#10B981` + Honey Gold `#F59E0B` Pocket Study Bot; ideal for quizzes, games & puzzles). Moods: `"idle"`, `"happy"`, `"thinking"`, `"celebrate"`, `"encourage"`, `"wave"`.',
+    '  * Whenever the user mentions Nurif (or Nuri), Rafi (or Rafiq), or asks for a kids game/quiz/lesson, ALWAYS use `window.CompanionMascots`:',
+    '    - DOM/Quiz UI: `const m = window.CompanionMascots.mount("mascotEl", { character: "nurif", mood: "wave", size: 88, speech: "Assalamu Alaikum!" });` then react live via `m.say("MashaAllah!", "celebrate")` or `m.say("Good try!", "encourage")` or `m.setMood("thinking")` or `m.setCharacter("rafi")`.',
+    '    - Inline SVG: `el.innerHTML = window.CompanionMascots.svg("rafi", "happy", 72);`',
+    '    - 2D Canvas games (60 FPS): `window.CompanionMascots.drawToCanvas(ctx, "nurif", mood, x, y, 72);`',
     '- Zero TODOs, zero undefined variables, every brace/quote closed.',
   ].join('\n');
 

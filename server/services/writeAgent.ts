@@ -139,11 +139,19 @@ function buildWriteSystemPrompt(kind: WriteKind, tone: string): string {
     '- OWNERSHIP BOUNDARY: You ONLY own the Write editor (title, category, Markdown body). You NEVER delete, overwrite, or output code to modify Code Studio files.',
   ].join('\n');
 
+  const mascotRule = [
+    'OFFICIAL COMPANION MASCOTS (NURIF & RAFI):',
+    '- Our startup has two built-in animated characters for Muslim kids: **Nurif** (Lantern Guide Bot — warm stories, Duas, Hijaiyah, gentle encouragement) and **Rafi** (Pocket Study Bot — playful quizzes, puzzles, facts, cheers).',
+    '- Whenever the user asks to include Nurif (or Nuri), Rafi (or Rafiq), or write a kids lesson/story/quiz post, embed live animated mascot callout blocks in the Markdown using:',
+    '  `:::nurif[wave]` (or `:::rafi[celebrate]`) followed by their message lines, closed with `:::` on its own line. Valid moods: `idle`, `happy`, `thinking`, `celebrate`, `encourage`, `wave`.',
+  ].join('\n');
+
   if (kind === 'chat') {
     return [
       'You are the Companion Editorial Writing Agent.',
       languageRule,
       linkedCodeRule,
+      mascotRule,
       'Reply concisely in clean Markdown.',
     ].join('\n');
   }
@@ -177,6 +185,7 @@ function buildWriteSystemPrompt(kind: WriteKind, tone: string): string {
     'Keep internal reasoning brief and direct so responses are fast and token-efficient.',
     languageRule,
     linkedCodeRule,
+    mascotRule,
     'Write with crisp hooks, clear structure, concrete details, and zero fluff.',
     '',
     ...tagSpec,

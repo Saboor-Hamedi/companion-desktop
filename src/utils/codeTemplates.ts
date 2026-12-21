@@ -17,11 +17,288 @@ export const EMPTY_STUDIO_FILES: StudioProjectFiles = {
   js: '',
 };
 
-/** Built-in starter projects for quick game and interactive website prototyping. */
+export type StarterTemplateKey = 'kidsQuiz' | 'game' | 'website';
+
+/** Built-in starter projects for quick kids quiz, game, and interactive website prototyping. */
 export const STARTER_TEMPLATES: Record<
-  'game' | 'website',
+  StarterTemplateKey,
   { label: string; files: StudioProjectFiles }
 > = {
+  kidsQuiz: {
+    label: 'Nurif & Rafi Quiz',
+    files: {
+      html: `<main class="quiz-app">
+  <header class="top-bar">
+    <div class="brand-pills">
+      <button id="pickNurif" class="char-btn active" type="button">Nurif</button>
+      <button id="pickRafi" class="char-btn" type="button">Rafi</button>
+    </div>
+    <div class="stars" aria-live="polite">Stars: <strong id="score">0</strong> / <span id="total">4</span></div>
+  </header>
+
+  <section class="mascot-stage">
+    <div id="mascotMount"></div>
+  </section>
+
+  <section class="card" id="questionCard">
+    <p class="step" id="stepLabel">Question 1 of 4</p>
+    <h1 id="questionText">Loading question…</h1>
+    <div id="choices" class="choices"></div>
+    <div class="actions">
+      <button id="nextBtn" class="next-btn hidden" type="button">Next Question →</button>
+    </div>
+  </section>
+</main>`,
+      css: `* { box-sizing: border-box; }
+:root {
+  --emerald: #0f9d8a;
+  --gold: #f5b82e;
+  --cream: #fff9ee;
+  --ink: #0f172a;
+}
+html, body {
+  margin: 0;
+  width: 100%;
+  min-height: 100%;
+  background: radial-gradient(circle at top, #e6faf5, var(--cream) 65%);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, sans-serif;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.quiz-app {
+  width: min(96vw, 560px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.brand-pills { display: flex; gap: 6px; }
+.char-btn {
+  border: 1px solid rgba(15, 157, 138, 0.35);
+  background: #ffffff;
+  color: #0f766e;
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.char-btn.active {
+  background: var(--emerald);
+  color: #ffffff;
+  border-color: var(--emerald);
+}
+.stars {
+  font-size: 13px;
+  font-weight: 700;
+  color: #b45309;
+  background: rgba(245, 184, 46, 0.2);
+  padding: 6px 12px;
+  border-radius: 999px;
+}
+.mascot-stage {
+  display: flex;
+  justify-content: center;
+  min-height: 92px;
+}
+.card {
+  background: #ffffff;
+  border: 1.5px solid rgba(15, 157, 138, 0.22);
+  border-radius: 18px;
+  padding: 20px;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.06);
+}
+.step {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--emerald);
+}
+h1 {
+  margin: 0 0 16px;
+  font-size: 20px;
+  line-height: 1.35;
+}
+.choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+@media (max-width: 460px) { .choices { grid-template-columns: 1fr; } }
+.choice-btn {
+  border: 1.5px solid #e2e8f0;
+  background: #f8fafc;
+  color: var(--ink);
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.choice-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: var(--emerald);
+  background: #f0fdfa;
+}
+.choice-btn.correct { background: #dcfce7; border-color: #10b981; color: #065f46; }
+.choice-btn.wrong { background: #fef3c7; border-color: #f59e0b; color: #92400e; }
+.actions { display: flex; justify-content: flex-end; margin-top: 14px; }
+.next-btn {
+  background: var(--emerald);
+  color: #ffffff;
+  border: none;
+  border-radius: 10px;
+  padding: 10px 18px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.hidden { display: none; }`,
+      js: `const QUESTIONS = [
+  {
+    q: 'What do we say before eating our food?',
+    options: ['Bismillah', 'Alhamdulillah', 'SubhanAllah', 'Allahu Akbar'],
+    answer: 0,
+    praise: 'MashaAllah! We say Bismillah before eating!',
+    hint: 'Good try! We start eating by saying Bismillah.',
+  },
+  {
+    q: 'How many daily Fard prayers do Muslims pray each day?',
+    options: ['3 prayers', '5 prayers', '7 prayers', '2 prayers'],
+    answer: 1,
+    praise: 'Awesome! Fajr, Dhuhr, Asr, Maghrib, and Isha — 5 daily prayers!',
+    hint: 'Almost! There are 5 daily prayers every day.',
+  },
+  {
+    q: 'What do we say to greet our family and friends?',
+    options: ['Assalamu Alaikum', 'Goodnight', 'Excuse me', 'Goodbye'],
+    answer: 0,
+    praise: 'Wonderful! Assalamu Alaikum means Peace be upon you!',
+    hint: 'Nice try! We greet each other with Assalamu Alaikum.',
+  },
+  {
+    q: 'Which month is the blessed month of fasting?',
+    options: ['Shawwal', 'Muharram', 'Ramadan', 'Rajab'],
+    answer: 2,
+    praise: 'Brilliant! Ramadan is the blessed month of fasting and Quran!',
+    hint: 'Keep going! The blessed month of fasting is Ramadan.',
+  },
+];
+
+let activeChar = 'nurif';
+let index = 0;
+let score = 0;
+let answered = false;
+
+const mascot = window.CompanionMascots.mount('mascotMount', {
+  character: activeChar,
+  mood: 'wave',
+  size: 88,
+  speech: 'Assalamu Alaikum! Pick an answer to earn golden stars!',
+});
+
+const scoreEl = document.getElementById('score');
+const totalEl = document.getElementById('total');
+const stepEl = document.getElementById('stepLabel');
+const qEl = document.getElementById('questionText');
+const choicesEl = document.getElementById('choices');
+const nextBtn = document.getElementById('nextBtn');
+const pickNurif = document.getElementById('pickNurif');
+const pickRafi = document.getElementById('pickRafi');
+
+totalEl.textContent = String(QUESTIONS.length);
+
+function switchChar(next) {
+  activeChar = next;
+  pickNurif.classList.toggle('active', next === 'nurif');
+  pickRafi.classList.toggle('active', next === 'rafi');
+  if (mascot) {
+    mascot.setCharacter(next);
+    mascot.say(
+      next === 'nurif'
+        ? 'Hi! I am Nurif — let us light up the right answers!'
+        : 'Hey! I am Rafi — ready to collect all 4 stars?',
+      'wave'
+    );
+  }
+}
+
+pickNurif.addEventListener('click', () => switchChar('nurif'));
+pickRafi.addEventListener('click', () => switchChar('rafi'));
+
+function renderQuestion() {
+  answered = false;
+  nextBtn.classList.add('hidden');
+  if (index >= QUESTIONS.length) {
+    stepEl.textContent = 'Quiz Complete!';
+    qEl.textContent = 'MashaAllah! You earned ' + score + ' out of ' + QUESTIONS.length + ' stars!';
+    choicesEl.innerHTML = '';
+    nextBtn.textContent = 'Play Again';
+    nextBtn.classList.remove('hidden');
+    if (mascot) mascot.say('Takbir! You did an amazing job today!', 'celebrate');
+    return;
+  }
+  const item = QUESTIONS[index];
+  stepEl.textContent = 'Question ' + (index + 1) + ' of ' + QUESTIONS.length;
+  qEl.textContent = item.q;
+  nextBtn.textContent = index === QUESTIONS.length - 1 ? 'See Results →' : 'Next Question →';
+  if (mascot && index > 0) mascot.say('Take your time — you got this!', 'thinking');
+
+  choicesEl.innerHTML = '';
+  item.options.forEach((label, i) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'choice-btn';
+    btn.textContent = label;
+    btn.addEventListener('click', () => handlePick(i, btn));
+    choicesEl.appendChild(btn);
+  });
+}
+
+function handlePick(choiceIdx, clickedBtn) {
+  if (answered) return;
+  answered = true;
+  const item = QUESTIONS[index];
+  const buttons = Array.from(choicesEl.querySelectorAll('button'));
+  buttons.forEach((b, i) => {
+    b.disabled = true;
+    if (i === item.answer) b.classList.add('correct');
+  });
+  if (choiceIdx === item.answer) {
+    score += 1;
+    scoreEl.textContent = String(score);
+    if (mascot) mascot.say(item.praise, 'celebrate');
+  } else {
+    clickedBtn.classList.add('wrong');
+    if (mascot) mascot.say(item.hint, 'encourage');
+  }
+  nextBtn.classList.remove('hidden');
+}
+
+nextBtn.addEventListener('click', () => {
+  if (index >= QUESTIONS.length) {
+    index = 0;
+    score = 0;
+    scoreEl.textContent = '0';
+  } else {
+    index += 1;
+  }
+  renderQuestion();
+});
+
+renderQuestion();`,
+    },
+  },
   game: {
     label: 'Arcade Canvas Starter',
     files: {

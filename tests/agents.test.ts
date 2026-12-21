@@ -20,6 +20,16 @@ import {
   parseExplicitDeepSeekModel,
   resolveDeepSeekApiConfig,
 } from '../src/utils/aiModels.ts';
+import {
+  compileProjectToHtml,
+  extractProjectFromHtml,
+  STARTER_TEMPLATES,
+} from '../src/utils/codeCompiler.ts';
+import {
+  renderMascotSvg,
+  resolveMascotId,
+  resolveMascotMood,
+} from '../src/utils/mascots.ts';
 import { hasDraftContent } from '../src/utils/studioDrafts.ts';
 
 describe('Web Scraper URL Extraction & SSRF Protection', () => {
@@ -156,5 +166,28 @@ describe('Code Studio Diff & Intent Classification', () => {
       hasDraftContent({ title: '', content: '', studioFiles: { html: '<canvas></canvas>', css: '', js: '' } }),
       true
     );
+  });
+
+  it('resolves Nurif & Rafi mascot IDs/moods and injects/strips window.CompanionMascots in HTML5 builds', () => {
+    assert.equal(resolveMascotId('Nurif'), 'nurif');
+    assert.equal(resolveMascotId('nuri'), 'nurif');
+    assert.equal(resolveMascotId('Rafi'), 'rafi');
+    assert.equal(resolveMascotId('rafiq'), 'rafi');
+    assert.equal(resolveMascotMood('salam'), 'wave');
+    assert.equal(resolveMascotMood('correct'), 'celebrate');
+    assert.equal(resolveMascotMood('wrong'), 'encourage');
+
+    const nurifSvg = renderMascotSvg('nurif', 'celebrate', { size: 80 });
+    const rafiSvg = renderMascotSvg('rafi', 'wave', { size: 80 });
+    assert.match(nurifSvg, /Nurif the Lantern Bot/);
+    assert.match(rafiSvg, /Rafi the Pocket Study Bot/);
+
+    const compiled = compileProjectToHtml(STARTER_TEMPLATES.kidsQuiz.files, {
+      title: 'Nurif & Rafi Quiz',
+    });
+    assert.match(compiled, /window\.CompanionMascots=/);
+    const extracted = extractProjectFromHtml(compiled);
+    assert.doesNotMatch(extracted.js, /window\.CompanionMascots=/);
+    assert.match(extracted.js, /window\.CompanionMascots\.mount/);
   });
 });

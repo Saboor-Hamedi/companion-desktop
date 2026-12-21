@@ -11,11 +11,13 @@
  */
 import type { StudioProjectFiles } from '../types/index.ts';
 import { EMPTY_STUDIO_FILES } from './codeTemplates.ts';
+import { buildMascotRuntimeScript } from './mascots.ts';
 
 export {
   DEFAULT_FREE_PREVIEW_SECONDS,
   EMPTY_STUDIO_FILES,
   STARTER_TEMPLATES,
+  type StarterTemplateKey,
   type StudioFileKey,
 } from './codeTemplates.ts';
 
@@ -330,6 +332,7 @@ export function compileProjectToHtml(
     title?: string;
     withConsoleBridge?: boolean;
     withCaptureScript?: boolean;
+    withMascotKit?: boolean;
   } = {}
 ): string {
   const html = files.html.trim();
@@ -349,9 +352,15 @@ export function compileProjectToHtml(
       : '';
   const sourceUrlComment = options.withConsoleBridge ? '\n//# sourceURL=script.js' : '';
   const scriptBlock = safeJs ? `${offsetTag}<script>\n${safeJs}${sourceUrlComment}\n</script>` : '';
+  const needsMascotRuntime =
+    options.withMascotKit ||
+    /\bCompanionMascots\b/.test(html) ||
+    /\bCompanionMascots\b/.test(js);
+  const mascotScript = needsMascotRuntime ? buildMascotRuntimeScript() : '';
   const headExtras = [
     options.withConsoleBridge ? SANDBOX_RUNTIME_SHIM : '',
     options.withConsoleBridge ? CONSOLE_BRIDGE_SCRIPT : '',
+    mascotScript,
     styleBlock,
   ]
     .filter(Boolean)
@@ -424,7 +433,8 @@ export function extractProjectFromHtml(rawHtml: string): StudioProjectFiles {
       /data-companion-runtime/i.test(attrs) ||
       clean.includes('__COMPANION_JS_OFFSET__') ||
       clean.includes('companion:studio-console') ||
-      clean.includes('companion:capture-canvas');
+      clean.includes('companion:capture-canvas') ||
+      clean.includes('window.CompanionMascots=');
     if (clean && !isRuntime) {
       jsParts.push(clean.replace(/\n?\/\/#\s*sourceURL=script\.js\s*$/i, '').trim());
     }

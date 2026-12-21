@@ -19,13 +19,14 @@ import {
   PanelRightOpen,
   Redo2,
   Search,
+  Sparkles,
   Trash2,
   Undo2,
   Upload,
   X,
 } from 'lucide-react';
 import type { StudioProjectFiles } from '../../../types/index.ts';
-import type { StudioFileKey } from '../../../utils/codeCompiler.ts';
+import type { StarterTemplateKey, StudioFileKey } from '../../../utils/codeCompiler.ts';
 import type { StudioDiagnostic } from '../../../utils/studioDiagnostics.ts';
 import { highlightStudioCode } from '../../../utils/codeHighlight.ts';
 
@@ -68,7 +69,7 @@ export interface CodeEditorPaneProps {
   onSelectFile: (key: StudioFileKey) => void;
   onChangeActiveCode: (value: string) => void;
   onImportFiles: (fileList: FileList) => void;
-  onLoadStarter: (kind: 'game' | 'website') => void;
+  onLoadStarter: (kind: StarterTemplateKey) => void;
   onClearAll: () => void;
   onRunShortcut: () => void;
   onClose?: () => void;
@@ -483,6 +484,24 @@ export function CodeEditorPane({
                   borderColor: 'var(--border-hairline)',
                 }}
               >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setTemplatesOpen(false);
+                    onLoadStarter('kidsQuiz');
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-left text-[11px] transition-colors hover:bg-[var(--bg-muted)]"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: '#0f9d8a' }} />
+                  <div className="min-w-0">
+                    <div className="font-medium leading-tight">Nurif &amp; Rafi Quiz</div>
+                    <div className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                      Live animated mascots
+                    </div>
+                  </div>
+                </button>
                 <button
                   type="button"
                   role="menuitem"

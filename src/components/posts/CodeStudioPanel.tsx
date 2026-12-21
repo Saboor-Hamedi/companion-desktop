@@ -17,6 +17,7 @@ import {
   extractProjectFromHtml,
   hasStudioCode,
   STARTER_TEMPLATES,
+  type StarterTemplateKey,
   type StudioFileKey,
 } from '../../utils/codeCompiler.ts';
 import {
@@ -685,7 +686,7 @@ export function CodeStudioPanel({
   );
 
   /** Loads a built-in starter template and runs it immediately. */
-  const handleLoadStarter = (kind: 'game' | 'website') => {
+  const handleLoadStarter = (kind: StarterTemplateKey) => {
     pushUndoSnapshot(files);
     const starter = STARTER_TEMPLATES[kind].files;
     onChangeFiles({ ...starter });
