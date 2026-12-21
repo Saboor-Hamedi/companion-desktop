@@ -72,6 +72,7 @@ export default defineConfig(({mode}) => {
       port: 3000,
       strictPort: true,
       host: '127.0.0.1',
+      allowedHosts: true,
       // HMR is disabled via DISABLE_HMR env var (e.g. headless/cloud previews).
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
@@ -81,6 +82,7 @@ export default defineConfig(({mode}) => {
       port: 3000,
       strictPort: true,
       host: '127.0.0.1',
+      allowedHosts: true,
     },
   };
 });

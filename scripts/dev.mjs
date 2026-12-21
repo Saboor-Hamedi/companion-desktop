@@ -90,13 +90,11 @@ function findCargo() {
   const candidates = ['cargo', process.env.CARGO || '', `${process.env.USERPROFILE || ''}\\.cargo\\bin\\cargo.exe`];
   for (const candidate of candidates) {
     if (!candidate) continue;
-    // Pass a single command string when using a shell to avoid Node's
-    // DEP0190 warning about unescaped argument arrays (fixed internal string).
-    const command = `"${candidate}" --version`;
-    const probe = spawnSync(command, {
-      stdio: 'ignore',
-      shell: isWindows,
-    });
+    // Pass a single command string when using a shell on Windows to avoid Node's
+    // DEP0190 warning; on POSIX invoke the binary directly with an argument list.
+    const probe = isWindows
+      ? spawnSync(`"${candidate}" --version`, { stdio: 'ignore', shell: true })
+      : spawnSync(candidate, ['--version'], { stdio: 'ignore' });
     if (probe.status === 0) return candidate;
   }
   return null;
@@ -113,16 +111,31 @@ function isWebOnly() {
   );
 }
 
-// On Windows `npm.cmd` needs a shell; the command itself is a fixed internal
-// string (never user input), so this is not an injection surface.
+// On Windows `npm.cmd` needs a shell; on POSIX spawn `npm` directly with an
+// argument array so `shell: false` does not treat the entire command string as
+// a single executable filename.
 const spawnOptions = {
   cwd: rootDir,
   stdio: 'inherit',
   env: process.env,
-  shell: isWindows,
 };
 
-const server = spawn(`${npmBin} run dev:server`, spawnOptions);
+function spawnNpm(args, extraOptions = {}) {
+  if (isWindows) {
+    return spawn(`${npmBin} ${args.join(' ')}`, {
+      ...spawnOptions,
+      ...extraOptions,
+      shell: true,
+    });
+  }
+  return spawn(npmBin, args, {
+    ...spawnOptions,
+    ...extraOptions,
+    shell: false,
+  });
+}
+
+const server = spawnNpm(['run', 'dev:server']);
 const children = new Set([server]);
 
 let shuttingDown = false;
@@ -166,6 +179,11 @@ async function isServerAlive(timeoutMs = 3000) {
     clearTimeout(timer);
   }
 }
+
+server.on('error', (err) => {
+  console.error('Failed to start server process:', err);
+  shutdown(1);
+});
 
 server.on('exit', async (code) => {
   if (shuttingDown) return;
@@ -222,12 +240,15 @@ if (isWebOnly()) {
     );
   } else {
     console.log('Launching the Companion desktop window (Tauri 2.0) …');
-    const desktop = spawn(`${npmBin} run tauri:dev`, {
-      ...spawnOptions,
+    const desktop = spawnNpm(['run', 'tauri:dev'], {
       // Make the resolved toolchain explicit for Tauri's cargo invocation.
       env: { ...process.env, ...(cargo !== 'cargo' ? { CARGO: cargo } : {}) },
     });
     children.add(desktop);
+    desktop.on('error', (err) => {
+      console.error('Failed to launch Tauri desktop window:', err);
+      shutdown(1);
+    });
     desktop.on('exit', (code) => shutdown(code ?? 0));
   }
 }
