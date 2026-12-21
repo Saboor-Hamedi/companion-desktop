@@ -25,6 +25,7 @@ import {
   type StudioRuntimeError,
 } from '../../utils/studioDiagnostics.ts';
 import { AgentRailPane, type AgentRailMessage } from './studio/AgentRailPane.tsx';
+import { useAgentPersistence } from './studio/useAgentPersistence.ts';
 import { CodeEditorPane, type EditorJumpTarget } from './studio/CodeEditorPane.tsx';
 import { LivePreviewPane, type EngineTelemetryState } from './studio/LivePreviewPane.tsx';
 import {
@@ -41,7 +42,7 @@ const CODE_SUGGESTIONS = [
   'Build a minimalist Pomodoro timer with Web Audio chime',
 ];
 
-const MAX_AUTO_HEAL_PASSES = 2;
+const MAX_AUTO_HEAL_PASSES = 1;
 
 const INITIAL_TELEMETRY: EngineTelemetryState = {
   fps: 0,
@@ -56,6 +57,7 @@ function formatTimeNow(): string {
 }
 
 export interface CodeStudioPanelProps {
+  postId?: string;
   title: string;
   postBody?: string;
   productType: ProductType;
@@ -68,6 +70,7 @@ export interface CodeStudioPanelProps {
 }
 
 export function CodeStudioPanel({
+  postId,
   title,
   postBody,
   productType,
@@ -102,8 +105,15 @@ export function CodeStudioPanel({
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiGenerating, setAiGenerating] = useState(false);
   const [aiStepLabel, setAiStepLabel] = useState('');
-  const [messages, setMessages] = useState<AgentRailMessage[]>([]);
-  const [autoFixEnabled, setAutoFixEnabled] = useState(canUseAi);
+  const {
+    messages,
+    setMessages,
+    checkpoints,
+    saveCheckpoint,
+    clearThread,
+    sessionTokens,
+  } = useAgentPersistence<StudioProjectFiles>('code', postId);
+  const [autoFixEnabled, setAutoFixEnabled] = useState(false);
 
   const [undoStack, setUndoStack] = useState<StudioProjectFiles[]>([]);
   const [redoStack, setRedoStack] = useState<StudioProjectFiles[]>([]);
@@ -301,6 +311,7 @@ export function CodeStudioPanel({
       const previousFiles: StudioProjectFiles = { ...filesRef.current };
       const working: StudioProjectFiles = { ...previousFiles };
       const liveTools: string[] = [];
+      const liveChanges: NonNullable<AgentRailMessage['changes']> = [];
       let streamedText = '';
       let streamedReasoning = '';
       let anyChanged = false;
@@ -350,16 +361,29 @@ export function CodeStudioPanel({
               updateAssistantMsg({ text: streamedText });
             } else if (ev.type === 'tool_start' && ev.label) {
               setAiStepLabel(ev.label);
-              if (ev.file) setActiveFile(ev.file);
+              if (ev.file) {
+                setActiveFile(ev.file);
+                const pendingLabel = `writing ${ev.file === 'html' ? 'index.html' : ev.file === 'css' ? 'styles.css' : 'script.js'}…`;
+                if (!liveTools.includes(pendingLabel)) {
+                  liveTools.push(pendingLabel);
+                  updateAssistantMsg({ tools: [...liveTools] });
+                }
+              }
             } else if (ev.type === 'file_update' && ev.file && typeof ev.content === 'string') {
               anyChanged = true;
               working[ev.file] = ev.content;
               setActiveFile(ev.file);
               onChangeFiles({ ...working });
               if (!ev.streaming && ev.detail) {
-                liveTools.push(ev.detail);
+                const fileName = ev.file === 'html' ? 'index.html' : ev.file === 'css' ? 'styles.css' : 'script.js';
+                const pendingIdx = liveTools.findIndex((t) => t === `writing ${fileName}…`);
+                if (pendingIdx !== -1) liveTools[pendingIdx] = ev.detail;
+                else liveTools.push(ev.detail);
                 updateAssistantMsg({ tools: [...liveTools] });
               }
+            } else if (ev.type === 'change_diff' && ev.change) {
+              liveChanges.push(ev.change);
+              updateAssistantMsg({ changes: [...liveChanges] });
             } else if (ev.type === 'tool_done' && ev.detail) {
               liveTools.push(ev.detail);
               updateAssistantMsg({ tools: [...liveTools] });
@@ -382,6 +406,7 @@ export function CodeStudioPanel({
 
         if (changed) {
           pushUndoSnapshot(previousFiles);
+          saveCheckpoint(result.title || promptText, finalFiles);
           onChangeFiles(finalFiles);
           setAiStepLabel('Compiling preview…');
           if (result.title && onSuggestTitle) onSuggestTitle(result.title);
@@ -936,13 +961,54 @@ export function CodeStudioPanel({
               hasCode
                 ? totalFixableErrors > 0
                   ? ['Analyze and fix all terminal & compiler errors']
-                  : []
+                  : [
+                      'Polish the visual design, typography & smooth animations',
+                      'Add responsive mobile touch controls & sound effects',
+                    ]
                 : title.trim() || postBody?.trim()
                 ? ['Build a playable game based on my Write post', ...CODE_SUGGESTIONS.slice(0, 2)]
                 : CODE_SUGGESTIONS
             }
             generating={aiGenerating}
             stepLabel={aiStepLabel}
+            sessionTokens={sessionTokens}
+            checkpoints={checkpoints}
+            onRestoreCheckpoint={(id) => {
+              const cp = checkpoints.find((c) => c.id === id);
+              if (!cp) return;
+              pushUndoSnapshot(filesRef.current);
+              onChangeFiles({ ...cp.snapshot });
+              handleRunPreview(cp.snapshot);
+            }}
+            contextBar={
+              <>
+                <span className="font-mono">
+                  {[files.html.trim(), files.css.trim(), files.js.trim()].filter(Boolean).length}/3 files
+                </span>
+                {(title.trim() || postBody?.trim()) && (
+                  <span
+                    className="rounded-[4px] px-1.5 py-0.2 font-medium"
+                    style={{
+                      backgroundColor: 'var(--bg-muted)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    Write post linked
+                  </span>
+                )}
+                {totalFixableErrors > 0 && (
+                  <span
+                    className="rounded-[4px] px-1.5 py-0.2 font-medium"
+                    style={{
+                      backgroundColor: 'var(--tint-rose-bg)',
+                      color: 'var(--tint-rose-fg)',
+                    }}
+                  >
+                    {totalFixableErrors} error{totalFixableErrors > 1 ? 's' : ''}
+                  </span>
+                )}
+              </>
+            }
             footerTop={
               totalFixableErrors > 0 ? (
                 <button
@@ -968,6 +1034,7 @@ export function CodeStudioPanel({
             onChangePrompt={setAiPrompt}
             onSend={(override) => void handleAiSend(override)}
             onStop={handleStopAi}
+            onClear={clearThread}
             onRevert={handleUndo}
             onCollapse={() => setAgentOpen(false)}
           />

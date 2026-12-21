@@ -1,0 +1,494 @@
+/**
+ * @file server/services/codeAgentSupport.ts
+ * Shared types, diagnostics helpers, intent classification, prompt builders,
+ * and smart context budgeting for the Code Studio AI Agent.
+ * Extracted from `codeAgent.ts` so every module stays strictly <= 700 lines.
+ */
+import vm from 'node:vm';
+import type { StudioProjectFiles } from '../../src/types/index.ts';
+import {
+  buildAgentErrorReport,
+  type StudioDiagnostic,
+  type StudioRuntimeError,
+} from '../../src/utils/studioDiagnostics.ts';
+import {
+  summarizeStudioArchitecture,
+  type StudioToolExecutionLog,
+  type StudioToolFile,
+} from '../../src/utils/studioTools.ts';
+import {
+  buildVerifiedWorkspaceFacts,
+  compressConversationHistory,
+} from './agentContextUtils.ts';
+import {
+  DEBUG_INTENT_RE,
+  GREETING_ONLY_RE,
+  INJECTED_SCRIPT_SRC_RE,
+  INJECTED_STYLE_LINK_RE,
+  MENTIONS_CSS_RE,
+  MENTIONS_HTML_RE,
+  MENTIONS_JS_RE,
+  MUTATION_VERB_RE,
+  QUESTION_INTENT_RE,
+  REASONING_MODEL_RE,
+  REBUILD_FROM_SCRATCH_RE,
+  REFERENCES_POST_RE,
+} from './agentRegex.ts';
+
+export const MAX_HISTORY_TURNS = 6;
+export const MAX_HISTORY_TURN_CHARS = 550;
+export const MAX_EDIT_FILE_CONTEXT_CHARS = 28000;
+export const MAX_DEBUG_FILE_CONTEXT_CHARS = 40000;
+export const MAX_POST_CONTEXT_CHARS = 12000;
+export const MAX_POST_EXCERPT_CHARS = 800;
+
+export interface CodeAgentUsage {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+}
+
+export interface CodeAgentRequest {
+  prompt: string;
+  productType?: string;
+  activeFile?: StudioToolFile;
+  currentFiles?: StudioProjectFiles;
+  runtimeErrors?: string[];
+  structuredErrors?: StudioRuntimeError[];
+  diagnostics?: StudioDiagnostic[];
+  mode?: 'auto' | 'debug' | 'edit' | 'build';
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  postContext?: { title: string; content: string };
+}
+
+export interface CodeAgentResult {
+  html: string;
+  css: string;
+  js: string;
+  summary: string;
+  title?: string;
+  changed: boolean;
+  toolLog: StudioToolExecutionLog[];
+  usage?: CodeAgentUsage;
+}
+
+export interface AgentChangeDiff {
+  id: string;
+  label: string;
+  file?: StudioToolFile | 'title' | 'body';
+  added: number;
+  removed: number;
+  lines: string[]; // prefixed with '+ ', '- ', or '  '
+}
+
+export type CodeAgentStreamEvent =
+  | { type: 'status'; label: string }
+  | { type: 'reasoning_delta'; delta: string }
+  | { type: 'text_delta'; delta: string }
+  | { type: 'tool_start'; tool: string; file?: StudioToolFile; label: string }
+  | {
+      type: 'file_update';
+      file: StudioToolFile;
+      content: string;
+      detail: string;
+      ok: boolean;
+      streaming?: boolean;
+    }
+  | { type: 'change_diff'; change: AgentChangeDiff }
+  | { type: 'tool_done'; tool: string; file?: StudioToolFile; ok: boolean; detail: string }
+  | { type: 'done'; result: CodeAgentResult }
+  | { type: 'error'; message: string };
+
+/** Computes a fast, compact line diff preview (`+N`, `-M`, and up to 24 diff lines). */
+export function buildCompactDiff(
+  label: string,
+  before: string,
+  after: string,
+  file?: StudioToolFile | 'title' | 'body'
+): AgentChangeDiff {
+  const bLines = before ? before.replace(/\r\n/g, '\n').split('\n') : [];
+  const aLines = after ? after.replace(/\r\n/g, '\n').split('\n') : [];
+
+  let start = 0;
+  while (start < bLines.length && start < aLines.length && bLines[start] === aLines[start]) {
+    start++;
+  }
+  let bEnd = bLines.length;
+  let aEnd = aLines.length;
+  while (bEnd > start && aEnd > start && bLines[bEnd - 1] === aLines[aEnd - 1]) {
+    bEnd--;
+    aEnd--;
+  }
+
+  const removedLines = bLines.slice(start, bEnd);
+  const addedLines = aLines.slice(start, aEnd);
+  const preview: string[] = [];
+  if (start > 0 && bLines[start - 1] !== undefined) {
+    preview.push(`  ${bLines[start - 1]}`);
+  }
+  for (const line of removedLines.slice(0, 10)) preview.push(`- ${line}`);
+  if (removedLines.length > 10) preview.push(`- … (${removedLines.length - 10} more removed lines)`);
+  for (const line of addedLines.slice(0, 12)) preview.push(`+ ${line}`);
+  if (addedLines.length > 12) preview.push(`+ … (${addedLines.length - 12} more added lines)`);
+  if (bEnd < bLines.length && bLines[bEnd] !== undefined) {
+    preview.push(`  ${bLines[bEnd]}`);
+  }
+
+  return {
+    id: `${file || 'change'}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    label,
+    file,
+    added: addedLines.length,
+    removed: removedLines.length,
+    lines: preview,
+  };
+}
+
+export const FILE_LABEL: Record<StudioToolFile, string> = {
+  html: 'index.html',
+  css: 'styles.css',
+  js: 'script.js',
+};
+
+export type TaskKind = 'chat' | 'debug' | 'edit' | 'build';
+
+/** Exact V8 syntax parser (compiles only; never executes user code). */
+export function checkJsSyntaxWithVm(js: string): { message: string; line: number; column?: number } | null {
+  try {
+    new vm.Script(js, { filename: 'script.js' });
+    return null;
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : 'JavaScript syntax error';
+    const stack = err instanceof Error && typeof err.stack === 'string' ? err.stack : '';
+    const locMatch = stack.match(/script\.js:(\d+)(?::(\d+))?/);
+    const line = locMatch ? Math.max(1, Number(locMatch[1])) : 1;
+    const col = locMatch && locMatch[2] ? Number(locMatch[2]) : undefined;
+    return { message: rawMsg, line, column: col };
+  }
+}
+
+/** Normalizes both legacy string runtimeErrors and rich structuredErrors into one list. */
+export function collectRuntimeErrors(params: CodeAgentRequest): StudioRuntimeError[] {
+  const out: StudioRuntimeError[] = [];
+  const seen = new Set<string>();
+  for (const se of params.structuredErrors || []) {
+    if (!se?.message) continue;
+    const key = `${se.file || ''}:${se.line || ''}:${se.message}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(se);
+  }
+  for (const raw of params.runtimeErrors || []) {
+    const clean = raw.trim();
+    if (!clean) continue;
+    const m = clean.match(/script\.js:(\d+)(?::(\d+))?/);
+    const line = m ? Number(m[1]) : undefined;
+    const col = m && m[2] ? Number(m[2]) : undefined;
+    const key = `js:${line || ''}:${clean}`;
+    if (seen.has(key) || out.some((e) => e.message === clean)) continue;
+    seen.add(key);
+    out.push({ message: clean, file: line ? 'js' : undefined, line, column: col, kind: 'runtime' });
+  }
+  return out;
+}
+
+/**
+ * Selects the optimal workspace mode (chat, debug, edit, or build).
+ *
+ * Key fix: stale runtime/static errors do NOT hijack unrelated user prompts
+ * (e.g. asking a question or changing a color) into `debug` mode. The agent
+ * only enters `debug` mode when explicitly requested or when the prompt itself
+ * asks to debug/fix/repair something.
+ */
+export function classifyTask(
+  params: CodeAgentRequest,
+  hasExisting: boolean,
+  hasAnyErrors: boolean
+): TaskKind {
+  const clean = params.prompt.trim();
+  const explicitMode = params.mode && params.mode !== 'auto' ? params.mode : undefined;
+
+  if (explicitMode === 'debug') return 'debug';
+  if (explicitMode === 'build') return 'build';
+  if (explicitMode === 'edit') return hasExisting ? 'edit' : 'build';
+
+  if (GREETING_ONLY_RE.test(clean)) return 'chat';
+  if (QUESTION_INTENT_RE.test(clean) && !MUTATION_VERB_RE.test(clean) && !DEBUG_INTENT_RE.test(clean)) {
+    return 'chat';
+  }
+  if (!hasExisting || REBUILD_FROM_SCRATCH_RE.test(clean)) return 'build';
+  if (DEBUG_INTENT_RE.test(clean) && (hasAnyErrors || !clean.endsWith('?'))) return 'debug';
+  return 'edit';
+}
+
+/** Production output token budgets (`DEEPSEEK_MAX_TOKENS` acts as a direct override). */
+export function resolveTaskTokenBudget(kind: TaskKind, model: string): number {
+  const envOverride = Number(process.env.DEEPSEEK_MAX_TOKENS);
+  if (Number.isFinite(envOverride) && envOverride >= 1024) {
+    return Math.floor(envOverride);
+  }
+  const isReasoning = REASONING_MODEL_RE.test(model);
+  if (kind === 'chat') return isReasoning ? 8192 : 4096;
+  if (kind === 'debug' || kind === 'edit') return isReasoning ? 24576 : 8192;
+  return isReasoning ? 32768 : 8192;
+}
+
+/** Translates raw API/network/quota exceptions into clean, actionable user messages. */
+export function formatFriendlyAiError(err: unknown, modelName?: string): string {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  const lower = raw.toLowerCase();
+
+  if (lower.includes('deepseek_api_key') || lower.includes('not configured')) {
+    return 'No API key configured for Code Studio. Add DEEPSEEK_API_KEY to your .env file and restart the server.';
+  }
+  if (
+    lower.includes('402') ||
+    lower.includes('insufficient') ||
+    lower.includes('balance') ||
+    lower.includes('quota') ||
+    lower.includes('credit') ||
+    lower.includes('billing')
+  ) {
+    return 'Your AI account is out of credits or token balance. Top up your DeepSeek API balance and try again.';
+  }
+  if (
+    lower.includes('401') ||
+    lower.includes('unauthorized') ||
+    lower.includes('invalid api key') ||
+    lower.includes('authentication')
+  ) {
+    return 'Your DeepSeek API key is invalid or expired. Check DEEPSEEK_API_KEY in your .env file.';
+  }
+  if (lower.includes('429') || lower.includes('rate limit') || lower.includes('too many requests')) {
+    return 'AI rate limit reached. Wait a few seconds and try again.';
+  }
+  if (lower.includes('model not exist') || lower.includes('model_not_found') || lower.includes('does not exist')) {
+    return `The configured model ("${modelName || 'unknown'}") was rejected by the API. Check DEEPSEEK_MODEL in .env (e.g. deepseek-chat).`;
+  }
+  if (lower.includes('context_length') || lower.includes('maximum context') || lower.includes('max_tokens')) {
+    return 'This request exceeded the model token limit. Try a shorter prompt or edit one file at a time.';
+  }
+  if (lower.includes('fetch failed') || lower.includes('econnrefused') || lower.includes('enotfound') || lower.includes('timeout')) {
+    return 'Could not reach the DeepSeek API. Check your internet connection and DEEPSEEK_BASE_URL in .env.';
+  }
+  return raw || 'The AI Code Agent encountered an unexpected error. Please try again.';
+}
+
+/** Strips redundant external script.js / styles.css tags that 404 inside Blob previews. */
+export function cleanInjectedHtmlTags(html: string): string {
+  return html
+    .replace(INJECTED_STYLE_LINK_RE, '')
+    .replace(INJECTED_SCRIPT_SRC_RE, '')
+    .trim();
+}
+
+/** Builds a high-signal system prompt tailored to the task kind. */
+export function buildSystemPrompt(kind: TaskKind, hasAnyErrors: boolean): string {
+  const linkedPostRule = [
+    'CONNECTED WRITE EDITOR (READ-ONLY CONTEXT):',
+    '- When [LINKED WRITE POST] is present, you can see the user’s article/notes.',
+    '- MATERIAL-TO-GAME RULE: When asked to create/adapt a game, quiz, or interactive tool from their post/notes, extract REAL concepts, terms, facts, formulas, or narrative directly from [LINKED WRITE POST] and preserve its language/direction (`dir="rtl"` for Arabic/Persian/Urdu).',
+    '- OWNERSHIP BOUNDARY: You ONLY edit Code Studio files (`index.html`, `styles.css`, `script.js`). Never overwrite or delete the user’s Write post.',
+  ].join('\n');
+
+  const accuracyRule = [
+    'ACCURACY & HONESTY RULES (CRITICAL):',
+    '- Follow the user’s EXACT request. Do not make unrequested redesigns or remove working features.',
+    '- Reference ONLY DOM IDs, CSS classes, variables, and functions that actually exist in the workspace (or that you create in the same turn).',
+    '- If the user asks in a specific language (e.g., Bahasa, Arabic, English), reply in that language.',
+  ].join('\n');
+
+  if (kind === 'chat') {
+    return [
+      'You are the Companion Code Studio AI Agent (3 files: `index.html`, `styles.css`, `script.js`).',
+      linkedPostRule,
+      accuracyRule,
+      'Reply concisely and accurately in clean Markdown WITHOUT emitting XML tags or modifying files.',
+    ].join('\n');
+  }
+
+  const gameEngineStandards = [
+    'GAME ENGINE, DESIGN & RUNTIME STANDARDS:',
+    '- 3 files: `index.html` ("html", body markup only, NO `<link href="styles.css">` or `<script src="script.js">`), `styles.css` ("css", `box-sizing: border-box`, full-viewport `margin:0; width:100%; height:100%`), `script.js` ("js", 100% offline vanilla ES6+ JS, zero external CDNs).',
+    '- DESIGN CRAFT: Use CSS custom properties for a cohesive palette, high-contrast readable typography, crisp button hover/active/focus states, subtle transitions, clean spacing, responsive desktop + mobile layout, and polished HUD/overlays.',
+    '- Every DOM ID queried in `script.js` (`getElementById("X")`, `querySelector("#X")`) MUST match an exact `id="X"` present in `index.html` (or be null-guarded with `if (el)`). DOUBLE-CHECK every ID before closing `<file name="js">`.',
+    '- Canvas games: crisp sizing without breaking logical coordinates, clamped `dt = Math.min(0.05, ...)` in `requestAnimationFrame`, clean `menu`/`playing`/`gameover` state machine, instant full state reset on restart, keyboard (`e.preventDefault()` on Arrows/Space + `canvas.tabIndex = 0`) + pointer/touch input, zero NaN physics or runaway entity arrays.',
+    '- Zero TODOs, zero undefined variables, every brace/quote closed.',
+  ].join('\n');
+
+  if (kind === 'debug') {
+    return [
+      'You are the Companion Code Studio Principal Game Engine Debugger & Full-Stack Engineer.',
+      'Your mission: diagnose the EXACT root cause of every runtime error, static diagnostic, physics/render/input bug, or broken state — and IMMEDIATELY fix all of them cleanly.',
+      linkedPostRule,
+      accuracyRule,
+      '',
+      gameEngineStandards,
+      '',
+      'ROOT-CAUSE DEBUGGING PROTOCOL (MANDATORY):',
+      '1. Inspect [RUNTIME TERMINAL ERRORS], [STATIC COMPILER DIAGNOSTICS], [FAILING LINE CONTEXT], and ALL 3 workspace files.',
+      '2. Trace downstream causes — do NOT paper over errors with empty try/catch blocks. Fix the real bug (missing DOM ID, null canvas context, typo/scope bug, NaN math, wrong coordinate space, uninitialized state, CSS overlay blocking pointer events, broken collision math, missing event cleanup).',
+      '3. Check for related secondary bugs in the same function or across index.html / styles.css / script.js so the fixed build runs with ZERO errors on the first run.',
+      '4. ALWAYS use minimal surgical `<edit file="html|css|js"><search>exact verbatim lines</search><replace>fixed lines</replace></edit>` blocks. NEVER rewrite full files (`<file>`) or untouched CSS/HTML/JS — keep patches tiny and token-efficient.',
+      '',
+      'OUTPUT FORMAT (strict XML tags, zero markdown fences around tags):',
+      '<analysis>Pinpoint root cause(s): exact file, line(s), why it failed, and how the fix resolves it.</analysis>',
+      '<plan>1 friendly, clear sentence talking directly to the user about what you found and are fixing right now.</plan>',
+      '<edit file="html|css|js"><search>exact verbatim lines from current file (no line numbers)</search><replace>fixed lines</replace></edit>',
+      '<summary>Conversational Markdown (2-4 sentences): explain the root cause, list exactly what changed, confirm how to test it, and offer 1 helpful next step.</summary>',
+    ].join('\n');
+  }
+
+  const formatRules =
+    kind === 'edit'
+      ? [
+          'SURGICAL EDITING RULE (CRITICAL):',
+          '- If the user is ONLY asking a question or brainstorming (no code change requested), reply in plain Markdown without XML tags.',
+          '- When making code changes to an existing project, NEVER rewrite unchanged files from scratch.',
+          '- ALWAYS use targeted `<edit file="html|css|js"><search>exact verbatim lines copied from current file</search><replace>updated lines</replace></edit>` blocks.',
+          '- Copy `<search>` verbatim with exact indentation and NO line numbers.',
+          '- Use `<file name="html|css|js">...</file>` ONLY when a target file is empty or the user explicitly asks to replace that whole file.',
+          hasAnyErrors
+            ? '- Note: there are existing errors listed in context. Only fix them if they relate to the user’s request (or briefly mention them in `<summary>`).'
+            : '',
+          '',
+          'OUTPUT FORMAT (strict XML tags, zero markdown fences around tags):',
+          '<plan>1 friendly sentence speaking directly to the user about the exact change you are about to make.</plan>',
+          '<edit file="html|css|js"><search>exact verbatim lines copied from current file (no line numbers)</search><replace>updated lines</replace></edit>',
+          'Optional: <clear file="html|css|js"/> ONLY if explicitly requested.',
+          '<summary>Conversational Markdown (2-4 sentences): explain clearly WHAT you changed and why, and offer 1 smart follow-up suggestion.</summary>',
+        ].filter(Boolean)
+      : [
+          'OUTPUT FORMAT (if the user is only asking a question, reply in plain Markdown; otherwise use strict XML tags, zero markdown fences around tags):',
+          '<title>Short Project Title</title>',
+          '<plan>1-2 friendly sentences speaking directly to the user introducing what you are building and how it will feel to play.</plan>',
+          '<file name="html">body markup only (no <link> or <script src> tags)</file>',
+          '<file name="css">complete responsive styles</file>',
+          '<file name="js">complete self-contained vanilla JS</file>',
+          '<summary>Conversational Markdown (2-4 sentences): highlight the key features & controls, invite the user to playtest, and suggest 1-2 fun upgrades they can ask for next.</summary>',
+        ];
+
+  return [
+    'You are the Companion Code Studio AI Agent — a collaborative, friendly principal HTML5 game engine & interactive web engineer.',
+    'Talk to the user naturally like a real coding partner: explain what you are doing in `<plan>` BEFORE editing, and wrap up warmly in `<summary>` with clear details of what changed and a quick next-step idea.',
+    linkedPostRule,
+    accuracyRule,
+    '',
+    gameEngineStandards,
+    '',
+    ...formatRules,
+  ].join('\n');
+}
+
+/** Budgets workspace files smartly across HTML, CSS, and JS. */
+export function buildSmartFileContext(
+  baseFiles: StudioProjectFiles,
+  prompt: string,
+  kind: TaskKind,
+  activeFile?: StudioToolFile
+): string {
+  const isFullRead = kind === 'debug' || kind === 'chat';
+  const wantsCss = isFullRead || MENTIONS_CSS_RE.test(prompt);
+  const wantsHtml = isFullRead || MENTIONS_HTML_RE.test(prompt);
+  const wantsJs = isFullRead || MENTIONS_JS_RE.test(prompt);
+  const anyExplicit = !isFullRead && (wantsCss || wantsHtml || wantsJs);
+
+  const include: Record<StudioToolFile, boolean> = {
+    html: !anyExplicit || wantsHtml || wantsJs || activeFile === 'html',
+    css: !anyExplicit || wantsCss || activeFile === 'css',
+    js: !anyExplicit || wantsJs || activeFile === 'js',
+  };
+
+  const order: StudioToolFile[] = (['js', 'html', 'css'] as StudioToolFile[]).sort((a, b) => {
+    const scoreA = (include[a] ? 2 : 0) + (activeFile === a ? 1 : 0);
+    const scoreB = (include[b] ? 2 : 0) + (activeFile === b ? 1 : 0);
+    return scoreB - scoreA;
+  });
+
+  let remaining = kind === 'debug' ? MAX_DEBUG_FILE_CONTEXT_CHARS : MAX_EDIT_FILE_CONTEXT_CHARS;
+  const blocks: string[] = [];
+  for (const file of order) {
+    const raw = baseFiles[file].trim();
+    if (!raw) continue;
+    if (!include[file] && raw.length > 3500) {
+      blocks.push(`--- ${FILE_LABEL[file]} (omitted — ${raw.split('\n').length} lines; untouched) ---`);
+      continue;
+    }
+    if (remaining <= 400) {
+      blocks.push(`--- ${FILE_LABEL[file]} (omitted to fit context budget) ---`);
+      continue;
+    }
+    const slice = raw.length <= remaining ? raw : `${raw.slice(0, remaining)}\n/* …truncated… */`;
+    remaining -= slice.length;
+    blocks.push(`--- ${FILE_LABEL[file]} ---\n${slice}`);
+  }
+  return blocks.join('\n\n');
+}
+
+/** Builds conversation messages with architecture map, error reports, and linked Write post context. */
+export function buildUserMessages(
+  params: CodeAgentRequest,
+  baseFiles: StudioProjectFiles,
+  kind: TaskKind,
+  runtimeErrors: StudioRuntimeError[],
+  mergedDiagnostics: StudioDiagnostic[]
+): Array<{ role: 'user' | 'assistant'; content: string }> {
+  const history = compressConversationHistory(
+    params.history,
+    MAX_HISTORY_TURNS,
+    MAX_HISTORY_TURN_CHARS
+  );
+
+  const hasExisting = Boolean(
+    baseFiles.html.trim() || baseFiles.css.trim() || baseFiles.js.trim()
+  );
+
+  const parts: string[] = [];
+  if (hasExisting) {
+    parts.push(`[WORKSPACE MAP]\n${summarizeStudioArchitecture(baseFiles)}`);
+    const facts = buildVerifiedWorkspaceFacts(baseFiles);
+    if (facts) parts.push(`[VERIFIED PRE-CHECK FACTS]\n${facts}`);
+  }
+  if (params.activeFile && hasExisting) {
+    parts.push(`Active tab: ${FILE_LABEL[params.activeFile]}`);
+  }
+
+  const errorReport = buildAgentErrorReport(baseFiles, runtimeErrors, mergedDiagnostics);
+  if (errorReport) {
+    parts.push(
+      kind === 'debug'
+        ? errorReport
+        : `[KNOWN WARNINGS / ERRORS (unrelated unless asked to fix)]\n${errorReport}`
+    );
+  }
+
+  if (hasExisting && (kind === 'edit' || kind === 'debug' || kind === 'chat')) {
+    const fileDump = buildSmartFileContext(baseFiles, params.prompt, kind, params.activeFile);
+    if (fileDump) {
+      parts.push(`[CURRENT FILES — copy exact verbatim lines into <search>]\n${fileDump}`);
+    }
+  }
+
+  if (params.postContext && (params.postContext.title?.trim() || params.postContext.content?.trim())) {
+    const postTitle = params.postContext.title?.trim() || '(untitled)';
+    const postBodyRaw = (params.postContext.content || '').trim();
+    const includeFullPost = kind === 'build' || REFERENCES_POST_RE.test(params.prompt);
+    if (includeFullPost) {
+      const postBody = postBodyRaw.slice(0, MAX_POST_CONTEXT_CHARS);
+      parts.push(
+        `[LINKED WRITE POST]\nTitle: ${postTitle}${postBody ? `\nContent:\n${postBody}` : ''}`
+      );
+    } else if (postBodyRaw) {
+      const excerpt = postBodyRaw.slice(0, MAX_POST_EXCERPT_CHARS);
+      parts.push(
+        `[LINKED WRITE POST]\nTitle: ${postTitle}\nExcerpt:\n${excerpt}${postBodyRaw.length > MAX_POST_EXCERPT_CHARS ? '…' : ''}`
+      );
+    } else {
+      parts.push(`[LINKED WRITE POST] Title: "${postTitle}"`);
+    }
+  }
+
+  parts.push(params.prompt);
+
+  return [...history, { role: 'user', content: parts.join('\n\n') }];
+}

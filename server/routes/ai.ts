@@ -20,6 +20,7 @@ import {
 import { createRateLimiter } from '../services/rateLimit.ts';
 import { requirePermission } from '../services/rbac.ts';
 import { requireAuth } from '../services/session.ts';
+import { scrapeWebUrl } from '../services/webScraper.ts';
 import type { AIMode } from '../../src/types/index.ts';
 
 export const aiRouter = Router();
@@ -385,6 +386,22 @@ aiRouter.post(
     }
   }
 );
+
+aiRouter.post('/scrape-url', requireAuth, requirePermission('ai:generate'), aiRateLimit, async (req, res) => {
+  try {
+    const url = String(req.body?.url || '').trim();
+    if (!url) {
+      res.status(400).json({ error: 'Please provide a valid URL.' });
+      return;
+    }
+    const page = await scrapeWebUrl(url);
+    res.json({ success: true, page });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Could not read that webpage.',
+    });
+  }
+});
 
 aiRouter.get('/recommend', requireAuth, requirePermission('ai:chat'), async (req, res) => {
   try {

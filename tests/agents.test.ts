@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  buildVerifiedWorkspaceFacts,
+  compressConversationHistory,
+  resolveAgentModelName,
+} from '../server/services/agentContextUtils.ts';
+import {
+  buildCompactDiff,
+  classifyTask,
+} from '../server/services/codeAgentSupport.ts';
+import {
+  extractUrlsFromText,
+  isSafePublicUrl,
+} from '../server/services/webScraper.ts';
+
+describe('Web Scraper URL Extraction & SSRF Protection', () => {
+  it('extracts up to 2 unique clean HTTP(S) URLs from text', () => {
+    const urls = extractUrlsFromText(
+      'Read https://example.com/a, also https://example.com/a. And https://docs.example.org/b! Plus https://third.example.net/'
+    );
+    assert.deepEqual(urls, ['https://example.com/a', 'https://docs.example.org/b']);
+  });
+
+  it('blocks private, loopback, local, and non-HTTP(S) URLs while allowing public ones', () => {
+    assert.equal(isSafePublicUrl('https://example.com/article').ok, true);
+    assert.equal(isSafePublicUrl('http://localhost:3000').ok, false);
+    assert.equal(isSafePublicUrl('http://127.0.0.1/admin').ok, false);
+    assert.equal(isSafePublicUrl('http://10.0.0.5').ok, false);
+    assert.equal(isSafePublicUrl('http://192.168.1.1').ok, false);
+    assert.equal(isSafePublicUrl('http://169.254.169.254/latest/meta-data').ok, false);
+    assert.equal(isSafePublicUrl('file:///etc/passwd').ok, false);
+    assert.equal(isSafePublicUrl('javascript:alert(1)').ok, false);
+  });
+});
+
+describe('Agent Context Engineering Utilities', () => {
+  it('compresses older conversation turns into a recap while preserving recent turns', () => {
+    const history = Array.from({ length: 10 }, (_, i) => ({
+      role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+      content: `Turn ${i + 1} message`,
+    }));
+    const compressed = compressConversationHistory(history, 4, 200);
+    assert.equal(compressed.length, 5);
+    assert.match(compressed[0].content, /\[EARLIER CONVERSATION SUMMARY\]/);
+    assert.equal(compressed[4].content, 'Turn 10 message');
+  });
+
+  it('extracts verified HTML IDs, CSS variables, and flags missing DOM IDs', () => {
+    const facts = buildVerifiedWorkspaceFacts({
+      html: '<div id="app"></div><canvas id="game"></canvas>',
+      css: ':root { --bg: #000; --accent: #f00; }',
+      js: 'const g = document.getElementById("game"); const b = document.getElementById("autoBtn");',
+    });
+    assert.match(facts, /#app/);
+    assert.match(facts, /#game/);
+    assert.match(facts, /--bg/);
+    assert.match(facts, /Missing in index\.html: #autoBtn/);
+  });
+
+  it('routes lightweight chat turns to DEEPSEEK_FAST_MODEL when configured', () => {
+    const prev = process.env.DEEPSEEK_FAST_MODEL;
+    try {
+      process.env.DEEPSEEK_FAST_MODEL = 'deepseek-fast';
+      assert.equal(resolveAgentModelName('deepseek-chat', 'chat'), 'deepseek-fast');
+      assert.equal(resolveAgentModelName('deepseek-chat', 'build'), 'deepseek-chat');
+    } finally {
+      if (prev === undefined) delete process.env.DEEPSEEK_FAST_MODEL;
+      else process.env.DEEPSEEK_FAST_MODEL = prev;
+    }
+  });
+});
+
+describe('Code Studio Diff & Intent Classification', () => {
+  it('computes compact line-level diffs accurately', () => {
+    const diff = buildCompactDiff(
+      'script.js',
+      'const a = 1;\nconst speed = 4;\nconst b = 2;',
+      'const a = 1;\nconst speed = 8;\nconst boost = true;\nconst b = 2;',
+      'js'
+    );
+    assert.equal(diff.removed, 1);
+    assert.equal(diff.added, 2);
+    assert.ok(diff.lines.includes('- const speed = 4;'));
+    assert.ok(diff.lines.includes('+ const speed = 8;'));
+    assert.ok(diff.lines.includes('+ const boost = true;'));
+  });
+
+  it('keeps pure questions in chat mode and does not hijack unrelated edits on stale errors', () => {
+    assert.equal(classifyTask({ prompt: 'What does this game loop do?' }, true, true), 'chat');
+    assert.equal(classifyTask({ prompt: 'Change the background color to navy' }, true, true), 'edit');
+    assert.equal(classifyTask({ prompt: 'Fix the crash when clicking start' }, true, true), 'debug');
+    assert.equal(classifyTask({ prompt: 'Build a Pong game', mode: 'build' }, true, true), 'build');
+  });
+});

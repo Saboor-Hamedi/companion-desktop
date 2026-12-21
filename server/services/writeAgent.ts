@@ -15,16 +15,22 @@ import {
   EDIT_REPLACE_TAG_RE,
   EDIT_SEARCH_TAG_RE,
   GREETING_ONLY_RE,
+  MUTATION_VERB_RE,
+  QUESTION_INTENT_RE,
   REASONING_MODEL_RE,
   REWRITE_DRAFT_FROM_SCRATCH_RE,
   SURROUNDING_QUOTES_RE,
   WRITE_OPEN_XML_RE,
 } from './agentRegex.ts';
-import { formatFriendlyAiError, type CodeAgentUsage } from './codeAgent.ts';
+import { resolveAgentModelName } from './agentContextUtils.ts';
+import { formatFriendlyAiError, type AgentChangeDiff, type CodeAgentUsage } from './codeAgent.ts';
+import { compressConversationHistory } from './agentContextUtils.ts';
+import { buildCompactDiff } from './codeAgentSupport.ts';
+import { extractUrlsFromText, scrapeWebUrl } from './webScraper.ts';
 
 const VALID_CATEGORIES = ['Study Notes', 'Discussion', 'Question', 'Resources', 'Tips'] as const;
-const MAX_HISTORY_TURNS = 4;
-const MAX_HISTORY_CHARS = 450;
+const MAX_HISTORY_TURNS = 6;
+const MAX_HISTORY_CHARS = 550;
 const MAX_CODE_SUMMARY_CHARS = 4000;
 const MAX_DRAFT_CONTEXT_CHARS = 12000;
 const MAX_CONTINUATION_PASSES = 2;
@@ -55,6 +61,7 @@ export type WriteAgentStreamEvent =
   | { type: 'title_update'; title: string }
   | { type: 'content_update'; content: string; streaming?: boolean }
   | { type: 'category_update'; category: string }
+  | { type: 'change_diff'; change: AgentChangeDiff }
   | { type: 'tool_done'; detail: string; ok: boolean }
   | { type: 'done'; result: WriteAgentResult }
   | { type: 'error'; message: string };
@@ -62,13 +69,14 @@ export type WriteAgentStreamEvent =
 type WriteKind = 'chat' | 'edit' | 'write';
 
 /**
- * Selects the writing mode without brittle verb lock-in.
- * Only pure greetings take `chat`; otherwise the model itself decides whether
- * to reply in Markdown or emit surgical `<edit>` / `<content>` blocks.
+ * Selects the writing mode accurately without brittle verb lock-in.
+ * Pure greetings and pure questions take `chat` (plain Markdown, zero edits);
+ * existing drafts take surgical `edit`; empty drafts or explicit rewrites take `write`.
  */
 function classifyWriteTask(prompt: string, hasDraft: boolean): WriteKind {
   const clean = prompt.trim();
   if (GREETING_ONLY_RE.test(clean)) return 'chat';
+  if (QUESTION_INTENT_RE.test(clean) && !MUTATION_VERB_RE.test(clean)) return 'chat';
   if (!hasDraft || REWRITE_DRAFT_FROM_SCRATCH_RE.test(clean)) return 'write';
   return 'edit';
 }
@@ -88,13 +96,33 @@ function resolveWriteTokenBudget(kind: WriteKind, model: string): number {
   return isReasoning ? 24576 : 8192;
 }
 
-/** Applies an exact or CRLF-normalized surgical replacement to the draft body. */
+/** Applies an exact, CRLF-normalized, or trimmed-line surgical replacement to the draft body. */
 function applyDraftEdit(source: string, search: string, replace: string): { next: string; ok: boolean } {
   if (!search) return { next: source, ok: false };
   if (source.includes(search)) return { next: source.replace(search, replace), ok: true };
   const normSrc = source.replace(/\r\n/g, '\n');
   const normSearch = search.replace(/\r\n/g, '\n');
   if (normSrc.includes(normSearch)) return { next: normSrc.replace(normSearch, replace), ok: true };
+
+  // Fallback: match contiguous lines ignoring trailing whitespace per line
+  const srcLines = normSrc.split('\n');
+  const targetLines = normSearch.split('\n');
+  if (targetLines.length > 0 && srcLines.length >= targetLines.length) {
+    for (let i = 0; i <= srcLines.length - targetLines.length; i++) {
+      let matched = true;
+      for (let j = 0; j < targetLines.length; j++) {
+        if (srcLines[i + j].trimEnd() !== targetLines[j].trimEnd()) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) {
+        const before = srcLines.slice(0, i);
+        const after = srcLines.slice(i + targetLines.length);
+        return { next: [...before, replace.replace(/\r\n/g, '\n'), ...after].join('\n'), ok: true };
+      }
+    }
+  }
   return { next: source, ok: false };
 }
 
@@ -128,18 +156,18 @@ function buildWriteSystemPrompt(kind: WriteKind, tone: string): string {
           '- Use `<content>full updated Markdown body</content>` ONLY if the user explicitly asks to translate or rewrite the entire post.',
           '',
           'OUTPUT FORMAT (strict XML tags, no code fences wrapping the tags):',
-          '<plan>1 short sentence stating the exact surgical edit and language(s).</plan>',
+          '<plan>1 friendly sentence speaking directly to the user about what section you are editing and why.</plan>',
           'Optional: <title>Updated Title</title> (only if title should change)',
           '<edit><search>exact verbatim snippet from current body</search><replace>updated snippet</replace></edit>',
-          '<summary>1 concise sentence in the user’s language confirming what was updated.</summary>',
+          '<summary>Conversational Markdown (2-3 sentences in the user’s language): clearly explain what changed and suggest 1 smart improvement or next step.</summary>',
         ]
       : [
           'OUTPUT FORMAT (if the user is only asking a question, reply in plain Markdown; otherwise use strict XML tags, no code fences wrapping the tags):',
-          '<plan>1 short sentence stating structure and target language(s).</plan>',
+          '<plan>1 friendly sentence speaking directly to the user introducing the post structure and language(s).</plan>',
           '<title>Crisp headline in the requested language(s)</title>',
           `<category>One of: ${VALID_CATEGORIES.join(', ')}</category>`,
           '<content>Well-structured Markdown body with clear subheadings, clean paragraphs, and 2-3 relevant hashtags at the end.</content>',
-          '<summary>1 concise sentence summarizing the draft you wrote.</summary>',
+          '<summary>Conversational Markdown (2-3 sentences in the user’s language): summarize what you wrote and suggest 1 follow-up tweak (e.g. tone, section, or linked game post).</summary>',
         ];
 
   return [
@@ -153,21 +181,17 @@ function buildWriteSystemPrompt(kind: WriteKind, tone: string): string {
   ].join('\n');
 }
 
-/** Builds compact conversation messages with draft & Code Studio context. */
+/** Builds compact conversation messages with draft, scraped web source & Code Studio context. */
 function buildWriteMessages(
   params: WriteAgentRequest,
-  kind: WriteKind
+  kind: WriteKind,
+  scrapedContext?: string
 ): Array<{ role: 'user' | 'assistant'; content: string }> {
-  const history = (params.history || [])
-    .filter((m) => m && m.content?.trim())
-    .slice(-MAX_HISTORY_TURNS)
-    .map((m) => ({
-      role: m.role,
-      content:
-        m.content.trim().length <= MAX_HISTORY_CHARS
-          ? m.content.trim()
-          : `${m.content.trim().slice(0, MAX_HISTORY_CHARS - 1)}…`,
-    }));
+  const history = compressConversationHistory(
+    params.history,
+    MAX_HISTORY_TURNS,
+    MAX_HISTORY_CHARS
+  );
 
   const parts: string[] = [];
   if (params.currentTitle?.trim() || params.currentContent?.trim()) {
@@ -177,6 +201,9 @@ function buildWriteMessages(
   }
   if (params.codeSummary?.trim()) {
     parts.push(`[LINKED CODE STUDIO PROJECT]\n${params.codeSummary.slice(0, MAX_CODE_SUMMARY_CHARS)}`);
+  }
+  if (scrapedContext?.trim()) {
+    parts.push(scrapedContext);
   }
   parts.push(params.prompt);
   return [...history, { role: 'user', content: parts.join('\n\n') }];
@@ -222,7 +249,10 @@ export async function streamWriteAgent(
   let workingContent = baseContent;
   let resolvedCategory: string | undefined;
   let summaryText = '';
+  let planStreamed = false;
+  let planEnded = false;
   const tools: string[] = [];
+  const changes: AgentChangeDiff[] = [];
   const failedEdits: Array<{ search: string; replace: string }> = [];
   let capturedError: unknown = null;
   let lastFinishReason = '';
@@ -302,16 +332,31 @@ export async function streamWriteAgent(
         buffer = buffer.slice(closeIdx + closeTag.length);
 
         if (state.mode === 'plan') {
-          if (inner) onEvent({ type: 'reasoning_delta', delta: inner });
+          if (inner) {
+            planStreamed = true;
+            summaryText += inner;
+            onEvent({ type: 'text_delta', delta: inner });
+          }
         } else if (state.mode === 'summary') {
           if (inner) {
+            if (planStreamed && !planEnded) {
+              planEnded = true;
+              summaryText += '\n\n';
+              onEvent({ type: 'text_delta', delta: '\n\n' });
+            }
             summaryText += inner;
             onEvent({ type: 'text_delta', delta: inner });
           }
         } else if (state.mode === 'title') {
           const t = (state.buf + inner).replace(SURROUNDING_QUOTES_RE, '').trim();
           if (t) {
+            const prevTitle = workingTitle;
             workingTitle = t;
+            if (prevTitle !== t) {
+              const diff = buildCompactDiff('Post Title', prevTitle, t, 'title');
+              changes.push(diff);
+              onEvent({ type: 'change_diff', change: diff });
+            }
             onEvent({ type: 'title_update', title: t });
             tools.push('update title');
             onEvent({ type: 'tool_done', detail: 'update title', ok: true });
@@ -324,7 +369,13 @@ export async function streamWriteAgent(
           }
         } else if (state.mode === 'content') {
           const full = (state.buf + inner).replace(/^\n/, '').trim();
+          const prevContent = baseContent;
           workingContent = full;
+          if (prevContent !== full) {
+            const diff = buildCompactDiff('Post Body', prevContent, full, 'body');
+            changes.push(diff);
+            onEvent({ type: 'change_diff', change: diff });
+          }
           onEvent({ type: 'content_update', content: full, streaming: false });
           const label = hasDraft ? 'update post body' : 'write post body';
           tools.push(label);
@@ -336,9 +387,13 @@ export async function streamWriteAgent(
           if (sm && rm) {
             const search = sm[1].replace(/^\n/, '').replace(/\n$/, '');
             const replace = rm[1].replace(/^\n/, '').replace(/\n$/, '');
+            const prevContent = workingContent;
             const res = applyDraftEdit(workingContent, search, replace);
             if (res.ok) {
               workingContent = res.next;
+              const diff = buildCompactDiff('Post Body', prevContent, workingContent, 'body');
+              changes.push(diff);
+              onEvent({ type: 'change_diff', change: diff });
               onEvent({ type: 'content_update', content: workingContent, streaming: false });
               tools.push('update draft section');
               onEvent({ type: 'tool_done', detail: 'update draft section', ok: true });
@@ -364,8 +419,15 @@ export async function streamWriteAgent(
 
       if (state.mode === 'plan') {
         onEvent({ type: 'status', label: 'Planning…' });
-        onEvent({ type: 'reasoning_delta', delta: safe });
+        planStreamed = true;
+        summaryText += safe;
+        onEvent({ type: 'text_delta', delta: safe });
       } else if (state.mode === 'summary') {
+        if (planStreamed && !planEnded) {
+          planEnded = true;
+          summaryText += '\n\n';
+          onEvent({ type: 'text_delta', delta: '\n\n' });
+        }
         summaryText += safe;
         onEvent({ type: 'text_delta', delta: safe });
       } else if (state.mode === 'content') {
@@ -384,6 +446,29 @@ export async function streamWriteAgent(
 
   onEvent({ type: 'status', label: kind === 'chat' ? 'Thinking…' : 'Understanding request…' });
 
+  // Automatically read any public URLs pasted or dropped into the prompt
+  let scrapedContext = '';
+  const urls = extractUrlsFromText(params.prompt, 2);
+  if (urls.length > 0 && !abortSignal?.aborted) {
+    const blocks: string[] = [];
+    for (const url of urls) {
+      onEvent({ type: 'status', label: `Reading ${url.replace(/^https?:\/\//, '').slice(0, 36)}…` });
+      try {
+        const page = await scrapeWebUrl(url);
+        blocks.push(
+          `[SCRAPED WEB SOURCE: ${page.url}]\nTitle: ${page.title}${page.description ? `\nDescription: ${page.description}` : ''}\nContent (${page.wordCount} words):\n${page.content}`
+        );
+        tools.push(`read ${new URL(page.url).hostname}`);
+        onEvent({ type: 'tool_done', detail: `read ${new URL(page.url).hostname} (${page.wordCount}w)`, ok: true });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'failed to fetch';
+        tools.push(`read link failed (${msg})`);
+        onEvent({ type: 'tool_done', detail: `read link failed (${msg})`, ok: false });
+      }
+    }
+    scrapedContext = blocks.join('\n\n');
+  }
+
   let rawOutputTail = '';
 
   const runWritePass = async (
@@ -393,7 +478,7 @@ export async function streamWriteAgent(
     temperature: number
   ) => {
     const stream = streamText({
-      model: provider.chat(direct.model),
+      model: provider.chat(resolveAgentModelName(direct.model, kind)),
       system,
       messages,
       temperature,
@@ -438,7 +523,7 @@ export async function streamWriteAgent(
 
   const maxBudget = resolveWriteTokenBudget(kind, direct.model);
   const systemPrompt = buildWriteSystemPrompt(kind, tone);
-  const initialMessages = buildWriteMessages(params, kind);
+  const initialMessages = buildWriteMessages(params, kind, scrapedContext);
   try {
     await runWritePass(
       systemPrompt,
@@ -520,11 +605,16 @@ export async function streamWriteAgent(
     throw new Error(`The AI model ("${direct.model}") returned an empty response. Check your .env API key and balance.`);
   }
 
+  const fallbackWriteSummary =
+    changes.length > 0
+      ? `Updated ${changes.map((c) => `${c.label} (+${c.added}/-${c.removed})`).join(', ')}. Let me know if you'd like to adjust the tone, add a section, or build a game from this post!`
+      : 'Done. What would you like to work on next?';
+
   const result: WriteAgentResult = {
     title: workingTitle,
     content: workingContent,
     category: resolvedCategory,
-    summary: trimmedSummary || (changed ? 'Updated your draft.' : 'Done.'),
+    summary: trimmedSummary || fallbackWriteSummary,
     changed,
     tools,
     usage: usage.totalTokens > 0 ? usage : undefined,

@@ -26,6 +26,7 @@ import { api } from '../../../services/api.ts';
 import { MarkdownContent } from '../../ui/MarkdownContent.tsx';
 import { YouTubeEmbed } from '../YouTubeEmbed.tsx';
 import { AgentRailPane, type AgentRailMessage } from '../studio/AgentRailPane.tsx';
+import { useAgentPersistence } from '../studio/useAgentPersistence.ts';
 import {
   WriteSettingsPopover,
   type PendingUploadFile,
@@ -40,6 +41,7 @@ const WRITE_SUGGESTIONS = [
 ];
 
 export interface ComposerWriteTabProps {
+  postId?: string;
   productType: ProductType;
   title: string;
   content: string;
@@ -97,6 +99,7 @@ export interface ComposerWriteTabProps {
  * toolbar and collapsible publishing settings drawer.
  */
 export function ComposerWriteTab({
+  postId,
   productType,
   title,
   content,
@@ -155,10 +158,15 @@ export function ComposerWriteTab({
   const [resizingAgent, setResizingAgent] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [stepLabel, setStepLabel] = useState('');
-  const [agentMessages, setAgentMessages] = useState<AgentRailMessage[]>([]);
-  const [revertSnapshot, setRevertSnapshot] = useState<{ title: string; content: string } | null>(
-    null
-  );
+  const {
+    messages: agentMessages,
+    setMessages: setAgentMessages,
+    checkpoints,
+    saveCheckpoint,
+    clearThread,
+    sessionTokens,
+  } = useAgentPersistence<{ title: string; content: string }>('write', postId);
+  const [revertSnapshot, setRevertSnapshot] = useState<{ title: string; content: string } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const validYoutubePreview = extractYouTubeId(youtubeUrl);
 
@@ -202,6 +210,7 @@ export function ComposerWriteTab({
     let streamedText = '';
     let streamedReasoning = '';
     const liveTools: string[] = [];
+    const liveChanges: NonNullable<AgentRailMessage['changes']> = [];
 
     const updateAssistant = (patch: Partial<AgentRailMessage>) => {
       setAgentMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, ...patch } : m)));
@@ -233,10 +242,22 @@ export function ComposerWriteTab({
             onChangeTitle(ev.title);
           } else if (ev.type === 'content_update' && typeof ev.content === 'string') {
             onChangeContent(ev.content);
+            if (ev.streaming && !liveTools.includes('writing post body…')) {
+              liveTools.push('writing post body…');
+              updateAssistant({ tools: [...liveTools] });
+            }
           } else if (ev.type === 'category_update' && ev.category) {
             onChangeCategory(ev.category);
+          } else if (ev.type === 'change_diff' && ev.change) {
+            liveChanges.push(ev.change);
+            updateAssistant({ changes: [...liveChanges] });
           } else if (ev.type === 'tool_done' && ev.detail) {
-            liveTools.push(ev.detail);
+            const pendingIdx = liveTools.findIndex((t) => t === 'writing post body…');
+            if (pendingIdx !== -1 && /post body/i.test(ev.detail)) {
+              liveTools[pendingIdx] = ev.detail;
+            } else {
+              liveTools.push(ev.detail);
+            }
             updateAssistant({ tools: [...liveTools] });
           }
         },
@@ -245,6 +266,7 @@ export function ComposerWriteTab({
 
       if (result.changed) {
         setRevertSnapshot(prevSnapshot);
+        saveCheckpoint(text, { title: result.title, content: result.content });
         onChangeTitle(result.title);
         onChangeContent(result.content);
         if (result.category) onChangeCategory(result.category);
@@ -512,16 +534,10 @@ export function ComposerWriteTab({
         <div className="mx-auto flex h-full max-w-2xl flex-col">
           {previewMode ? (
             <div className="space-y-3" dir={textDir === 'auto' ? undefined : textDir}>
-              <h1
-                dir={textDir}
-                className="editorial-title text-xl font-bold"
-                style={{ color: 'var(--text-primary)' }}
-              >
+              <h1 dir={textDir} className="editorial-title text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
                 {title || 'Untitled Post'}
               </h1>
-              {validYoutubePreview && (
-                <YouTubeEmbed url={youtubeUrl} title={title || 'Video preview'} />
-              )}
+              {validYoutubePreview && <YouTubeEmbed url={youtubeUrl} title={title || 'Video preview'} />}
               <MarkdownContent content={content || '_Nothing written yet._'} />
             </div>
           ) : (
@@ -533,10 +549,7 @@ export function ComposerWriteTab({
                 onChange={(e) => onChangeTitle(e.target.value)}
                 placeholder="Post title…"
                 className="editorial-title w-full border-0 border-b bg-transparent pb-2.5 text-xl font-bold outline-none"
-                style={{
-                  color: 'var(--text-primary)',
-                  borderColor: 'var(--border-hairline)',
-                }}
+                style={{ color: 'var(--text-primary)', borderColor: 'var(--border-hairline)' }}
               />
               <textarea
                 dir={textDir}
@@ -605,12 +618,51 @@ export function ComposerWriteTab({
             widthPx={agentWidth}
             messages={agentMessages}
             prompt={aiPrompt}
-            placeholder="Write, edit, expand, or clear your post…"
+            placeholder="Write, edit, paste or drop a web link…"
             emptyHeading={content.trim() ? 'Refine your draft' : 'What are we writing?'}
-            emptySubtitle="The agent reads your current post and Code Studio files so it can write, update, or clear cleanly."
-            suggestions={WRITE_SUGGESTIONS}
+            emptySubtitle={
+              codeSummary?.trim()
+                ? 'Connected to Code Studio — drop any web link, ask questions, or draft a post about your game.'
+                : 'Drop or paste any web link and the agent will read it to draft structured notes, guides, or posts.'
+            }
+            suggestions={
+              codeSummary?.trim()
+                ? [
+                    'Draft an engaging launch post explaining how to play this game',
+                    WRITE_SUGGESTIONS[0],
+                    WRITE_SUGGESTIONS[2],
+                  ]
+                : WRITE_SUGGESTIONS
+            }
             generating={generating}
             stepLabel={stepLabel || `Writing in ${tone.toLowerCase()} tone…`}
+            sessionTokens={sessionTokens}
+            checkpoints={checkpoints}
+            onRestoreCheckpoint={(id) => {
+              const cp = checkpoints.find((c) => c.id === id);
+              if (!cp) return;
+              setRevertSnapshot({ title, content });
+              onChangeTitle(cp.snapshot.title);
+              onChangeContent(cp.snapshot.content);
+            }}
+            contextBar={
+              <>
+                <span className="font-mono">
+                  {content.trim() ? `${content.trim().split(/\s+/).length} words` : 'Empty draft'}
+                </span>
+                {codeSummary?.trim() && (
+                  <span
+                    className="rounded-[4px] px-1.5 py-0.2 font-medium"
+                    style={{
+                      backgroundColor: 'var(--bg-muted)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    Game linked
+                  </span>
+                )}
+              </>
+            }
             footerTop={
               <div className="flex flex-wrap items-center gap-1">
                 {POST_TONES.map((t) => (
@@ -632,6 +684,13 @@ export function ComposerWriteTab({
             onChangePrompt={onChangeAiPrompt}
             onSend={(override) => void handleSendToAgent(override)}
             onStop={handleStopAgent}
+            onClear={clearThread}
+            onDropUrl={(url) => {
+              const next = aiPrompt.trim()
+                ? `${aiPrompt.trim()}\n${url}`
+                : `Write a structured post based on ${url}`;
+              onChangeAiPrompt(next);
+            }}
             onRevert={handleRevertDraft}
             onCollapse={onToggleAiDrawer}
           />

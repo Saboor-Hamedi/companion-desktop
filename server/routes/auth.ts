@@ -4,6 +4,12 @@ import { isSupabaseConfigured } from '../config/env.ts';
 import { repository } from '../db/repository.ts';
 import { checkAuthRateLimit, clearAuthRateLimit } from '../services/rateLimit.ts';
 import {
+  createResetCode,
+  isNonProduction,
+  sendPasswordResetEmail,
+  verifyAndConsumeResetCode,
+} from '../services/passwordReset.ts';
+import {
   extractBearerToken,
   requireAuth,
   revokeAllUserSessions,
@@ -133,6 +139,138 @@ authRouter.post('/login', async (req, res) => {
   } catch (err) {
     console.error('POST /api/auth/login error:', err);
     res.status(500).json({ error: 'Unable to sign in right now. Please try again.' });
+  }
+});
+
+authRouter.post('/forgot-password', async (req, res) => {
+  try {
+    const email = normalizeEmail(req.body?.email);
+    if (!email || !EMAIL_REGEX.test(email) || email.length > 254) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+
+    const rateKey = `forgot:${getClientIp(req)}:${email}`;
+    const rate = checkAuthRateLimit(rateKey, { maxAttempts: 6, windowMs: 15 * 60 * 1000 });
+    if (!rate.allowed) {
+      res.status(429).json({
+        error: `Too many reset requests. Please wait ${Math.ceil(rate.retryAfterSec / 60)} minutes before trying again.`,
+      });
+      return;
+    }
+
+    const profile = await repository.findProfileByEmail(email);
+    let delivery: 'email' | 'console' = 'email';
+    let devCode: string | undefined;
+
+    if (profile) {
+      const created = createResetCode(email);
+      if (!created.ok) {
+        res.status(429).json({
+          error: `Please wait ${created.retryAfterSec} seconds before requesting another code.`,
+          retryAfterSec: created.retryAfterSec,
+        });
+        return;
+      }
+
+      const sent = await sendPasswordResetEmail(profile.email, created.code);
+      delivery = sent.delivery;
+      if (sent.delivery === 'console' && isNonProduction()) {
+        devCode = created.code;
+      }
+    }
+
+    res.json({
+      success: true,
+      delivery,
+      message:
+        delivery === 'console' && isNonProduction()
+          ? 'Verification code generated. No email provider is configured yet, so your code is shown below.'
+          : 'If an account exists for that email, we sent a 6-digit verification code.',
+      ...(devCode ? { devCode } : {}),
+      expiresInSec: 600,
+    });
+  } catch (err) {
+    console.error('POST /api/auth/forgot-password error:', err);
+    res.status(500).json({ error: 'Could not start password reset. Please try again.' });
+  }
+});
+
+authRouter.post('/reset-password', async (req, res) => {
+  try {
+    const email = normalizeEmail(req.body?.email);
+    const code = String(req.body?.code || '').replace(/\s+/g, '');
+    const newPassword = String(req.body?.newPassword || '');
+
+    if (!email || !EMAIL_REGEX.test(email) || email.length > 254) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+    if (!/^\d{6}$/.test(code)) {
+      res.status(400).json({ error: 'Please enter the 6-digit verification code.' });
+      return;
+    }
+    if (newPassword.length < 8) {
+      res.status(400).json({ error: 'New password must be at least 8 characters long.' });
+      return;
+    }
+
+    const rateKey = `reset:${getClientIp(req)}:${email}`;
+    const rate = checkAuthRateLimit(rateKey, { maxAttempts: 10, windowMs: 15 * 60 * 1000 });
+    if (!rate.allowed) {
+      res.status(429).json({
+        error: `Too many reset attempts. Please wait ${Math.ceil(rate.retryAfterSec / 60)} minutes before trying again.`,
+      });
+      return;
+    }
+
+    const check = verifyAndConsumeResetCode(email, code);
+    if (!check.ok) {
+      const errorByReason: Record<typeof check.reason, string> = {
+        missing: 'No active verification code found. Please request a new code.',
+        expired: 'This verification code has expired. Please request a new code.',
+        too_many_attempts: 'Too many invalid attempts. Please request a new verification code.',
+        invalid:
+          typeof check.attemptsLeft === 'number'
+            ? `Invalid verification code. ${check.attemptsLeft} attempt${check.attemptsLeft === 1 ? '' : 's'} remaining.`
+            : 'Invalid verification code.',
+      };
+      res.status(400).json({ error: errorByReason[check.reason] });
+      return;
+    }
+
+    const profile = await repository.findProfileByEmail(email);
+    if (!profile) {
+      res.status(400).json({ error: 'No active verification code found. Please request a new code.' });
+      return;
+    }
+
+    const newHash = await bcrypt.hash(newPassword, 12);
+    await repository.updatePasswordHash(profile.id, newHash);
+
+    revokeAllUserSessions(profile.id);
+    clearAuthRateLimit(`login:${getClientIp(req)}:${email}`);
+    clearAuthRateLimit(rateKey);
+
+    const role: UserRole =
+      profile.role === 'admin' || profile.role === 'manager' ? profile.role : 'reader';
+    const token = signSessionToken(profile.id, role);
+
+    res.json({
+      success: true,
+      token,
+      user: {
+        id: profile.id,
+        email: profile.email,
+        fullName: profile.full_name,
+        role,
+        avatarUrl: profile.avatar_url || undefined,
+        createdAt: profile.created_at,
+      },
+    });
+  } catch (err) {
+    console.error('POST /api/auth/reset-password error:', err);
+    res.status(500).json({ error: 'Could not reset password right now. Please try again.' });
   }
 });
 

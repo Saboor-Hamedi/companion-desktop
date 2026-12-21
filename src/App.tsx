@@ -1,21 +1,36 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { CommandPalette } from './components/desktop/CommandPalette.tsx';
 import { UpdatePromptModal } from './components/desktop/UpdatePromptModal.tsx';
 import { ActivityBar } from './components/layout/ActivityBar.tsx';
 import { BottomBar, type NavRoute } from './components/layout/BottomBar.tsx';
 import { Titlebar } from './components/titlebar/Titlebar.tsx';
 import { PayPalCheckoutModal } from './components/payments/PayPalCheckoutModal.tsx';
-import { PostCreatorModal } from './components/posts/PostCreatorModal.tsx';
-import { PostDetailView } from './components/posts/PostDetailView.tsx';
 import { ErrorBoundary } from './components/ui/ErrorBoundary.tsx';
 import { ToastContainer } from './components/ui/ToastContainer.tsx';
-import { AiTutorView } from './components/views/AiTutorView.tsx';
 import { AuthView } from './components/views/AuthView.tsx';
 import { FeedView } from './components/views/FeedView.tsx';
-import { ProfileView } from './components/views/ProfileView.tsx';
-import { SettingsView } from './components/views/SettingsView.tsx';
-import { StoreView } from './components/views/StoreView.tsx';
-import { WorkView } from './components/views/WorkView.tsx';
+
+const PostCreatorModal = lazy(() =>
+  import('./components/posts/PostCreatorModal.tsx').then((m) => ({ default: m.PostCreatorModal }))
+);
+const PostDetailView = lazy(() =>
+  import('./components/posts/PostDetailView.tsx').then((m) => ({ default: m.PostDetailView }))
+);
+const AiTutorView = lazy(() =>
+  import('./components/views/AiTutorView.tsx').then((m) => ({ default: m.AiTutorView }))
+);
+const ProfileView = lazy(() =>
+  import('./components/views/ProfileView.tsx').then((m) => ({ default: m.ProfileView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/views/SettingsView.tsx').then((m) => ({ default: m.SettingsView }))
+);
+const StoreView = lazy(() =>
+  import('./components/views/StoreView.tsx').then((m) => ({ default: m.StoreView }))
+);
+const WorkView = lazy(() =>
+  import('./components/views/WorkView.tsx').then((m) => ({ default: m.WorkView }))
+);
 import { AuthProvider, useAuth } from './context/AuthContext.tsx';
 import { NotificationProvider, useNotifications } from './context/NotificationContext.tsx';
 import { ThemeProvider, useTheme } from './context/ThemeContext.tsx';
@@ -670,6 +685,7 @@ function CompanionShell() {
           }
         >
           <main key={selectedPost ? `post-${selectedPost.id}` : route} className="bento-view-enter flex-1">
+            <Suspense fallback={<div className="flex min-h-[240px] items-center justify-center text-xs opacity-60">Loading…</div>}>
         {(route === 'feed' || route === 'store') && selectedPost ? (
           <PostDetailView
             post={selectedPost}
@@ -754,6 +770,7 @@ function CompanionShell() {
         ) : (
           <AuthView onSuccess={() => navigate('feed')} />
         )}
+            </Suspense>
       </main>
 
       {/* No footer on the AI chat route: it is a full-height chat surface
@@ -838,15 +855,19 @@ function CompanionShell() {
         onCycleTheme={cycleTheme}
       />
 
-      <PostCreatorModal
-        open={composerOpen}
-        initialPost={editingPost}
-        onClose={() => {
-          setComposerOpen(false);
-          setEditingPost(null);
-        }}
-        onSaved={handlePostSaved}
-      />
+      {composerOpen && (
+        <Suspense fallback={null}>
+          <PostCreatorModal
+            open={composerOpen}
+            initialPost={editingPost}
+            onClose={() => {
+              setComposerOpen(false);
+              setEditingPost(null);
+            }}
+            onSaved={handlePostSaved}
+          />
+        </Suspense>
+      )}
 
       <PayPalCheckoutModal
         open={Boolean(paypalPost)}

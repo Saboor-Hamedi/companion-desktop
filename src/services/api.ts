@@ -218,6 +218,30 @@ export const api = {
     });
   },
 
+  forgotPassword(email: string): Promise<{
+    success: boolean;
+    delivery: 'email' | 'console';
+    message: string;
+    devCode?: string;
+    expiresInSec: number;
+  }> {
+    return request('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  },
+
+  resetPassword(
+    email: string,
+    code: string,
+    newPassword: string
+  ): Promise<{ success: boolean; token: string; user: UserProfile }> {
+    return request('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ email, code, newPassword }),
+    });
+  },
+
   deleteAccount(): Promise<{ success: boolean }> {
     return request('/api/auth/account', { method: 'DELETE' });
   },
@@ -446,6 +470,7 @@ export const api = {
         | 'title_update'
         | 'content_update'
         | 'category_update'
+        | 'change_diff'
         | 'tool_done'
         | 'done'
         | 'error';
@@ -455,6 +480,14 @@ export const api = {
       content?: string;
       streaming?: boolean;
       category?: string;
+      change?: {
+        id: string;
+        label: string;
+        file?: 'html' | 'css' | 'js' | 'title' | 'body';
+        added: number;
+        removed: number;
+        lines: string[];
+      };
       detail?: string;
       ok?: boolean;
       message?: string;
@@ -620,6 +653,7 @@ export const api = {
         | 'text_delta'
         | 'tool_start'
         | 'file_update'
+        | 'change_diff'
         | 'tool_done'
         | 'done'
         | 'error';
@@ -628,6 +662,14 @@ export const api = {
       tool?: string;
       file?: 'html' | 'css' | 'js';
       content?: string;
+      change?: {
+        id: string;
+        label: string;
+        file?: 'html' | 'css' | 'js' | 'title' | 'body';
+        added: number;
+        removed: number;
+        lines: string[];
+      };
       detail?: string;
       ok?: boolean;
       streaming?: boolean;
@@ -761,5 +803,15 @@ export const api = {
 
   adminDeleteCoupon(id: string): Promise<{ success: boolean }> {
     return request(`/api/admin/coupons/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  scrapeUrl(url: string): Promise<{
+    success: boolean;
+    page: { url: string; title: string; description: string; content: string; wordCount: number };
+  }> {
+    return request('/api/ai/scrape-url', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    });
   },
 };

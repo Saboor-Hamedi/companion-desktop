@@ -353,60 +353,44 @@ export function PostCreatorModal({
   };
 
   /** Validates fields, compiles Code Studio files, and saves/publishes the product. */
-  const handleSubmit = async (e?: React.FormEvent) => {
+  const handleSubmit = async (e?: React.FormEvent, overrideStatus?: PostStatus) => {
     if (e) e.preventDefault();
-    if (!title.trim()) {
+    const effectiveStatus: PostStatus = overrideStatus || status;
+    const isDraftSave = overrideStatus === 'private';
+    const effectiveTitle = title.trim() || (isDraftSave ? 'Untitled Draft' : '');
+    if (!effectiveTitle) {
       setPublishOpen(true);
       setError('Please enter a title before publishing.');
       return;
     }
     if (!hasWriting && !hasCode) {
-      setPublishOpen(true);
-      setError('Add writing or build a game in Code Studio before publishing.');
+      if (!isDraftSave) setPublishOpen(true);
+      setError('Add writing or build a game in Code Studio before saving.');
       return;
     }
-
     setSubmitting(true);
     setError('');
     try {
       const savedPost = await publishStudioProduct({
-        initialPost,
-        title,
-        content,
-        aiPrompt,
-        tone,
-        category,
-        thumbnailStyle,
-        coverImage,
-        galleryImages,
-        youtubeUrl,
-        status,
-        isPaid,
-        price,
-        freePreviewSeconds,
-        isFeatured,
-        productType,
-        preview,
-        gameUrl,
-        genre,
-        hasCode,
-        studioFiles,
-        interactiveDirty,
-        interactiveLabel,
-        loadedInteractiveAssetId,
-        existingAssets,
-        pendingFile,
+        initialPost, title: effectiveTitle, content, aiPrompt, tone, category, thumbnailStyle,
+        coverImage, galleryImages, youtubeUrl, status: effectiveStatus, isPaid, price,
+        freePreviewSeconds, isFeatured, productType, preview, gameUrl, genre, hasCode,
+        studioFiles, interactiveDirty, interactiveLabel, loadedInteractiveAssetId,
+        existingAssets, pendingFile,
       });
-
       notify(
-        initialPost
+        isDraftSave
+          ? 'Draft saved'
+          : initialPost
           ? 'Product updated'
           : hasWriting && hasCode
           ? 'Post & Game published'
           : hasCode
           ? 'Game published'
           : 'Article published',
-        `"${savedPost.title}" has been saved.`,
+        isDraftSave
+          ? `"${savedPost.title}" saved as a draft.`
+          : `"${savedPost.title}" has been saved.`,
         'success'
       );
       setPublishOpen(false);
@@ -516,6 +500,19 @@ export function PostCreatorModal({
           )}
           <button
             type="button"
+            onClick={() => void handleSubmit(undefined, 'private')}
+            disabled={submitting || (!hasWriting && !hasCode)}
+            title="Save current writing and Code Studio project privately as a draft"
+            className="inline-flex h-6 cursor-pointer items-center rounded-[5px] border px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-muted)] disabled:cursor-not-allowed disabled:opacity-45"
+            style={{
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            Save Draft
+          </button>
+          <button
+            type="button"
             onClick={() => {
               setError('');
               setPublishOpen(true);
@@ -557,6 +554,7 @@ export function PostCreatorModal({
       {/* Keep both panels mounted so switching preserves scroll & live game state */}
       <div className={activeTab === 'write' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
         <ComposerWriteTab
+          postId={initialPost?.id}
           productType={productType}
           title={title}
           content={content}
@@ -628,6 +626,7 @@ export function PostCreatorModal({
 
       <div className={activeTab === 'code' ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'}>
         <CodeStudioPanel
+          postId={initialPost?.id}
           title={title}
           postBody={content}
           productType={productType}

@@ -65,6 +65,15 @@ export default defineConfig(({mode}) => {
         '@': path.resolve(import.meta.dirname, '.'),
       },
     },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom/client',
+        'lucide-react',
+        'motion/react',
+        '@supabase/supabase-js',
+      ],
+    },
     server: {
       // Fixed port 3000 — must match Express (server.ts PORT), APP_URL in .env,
       // and Tauri's devUrl (src-tauri/tauri.conf.json). strictPort fails loudly

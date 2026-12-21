@@ -23,6 +23,11 @@ import { CodeStreamParser } from '../server/services/codeStreamParser.ts';
 import { compileProjectToHtml, extractProjectFromHtml } from '../src/utils/codeCompiler.ts';
 import { canManagePosts, isAdmin, isManager, normalizeRole } from '../src/utils/roles.ts';
 import { hasPermission } from '../server/services/rbac.ts';
+import {
+  clearResetStoreForTests,
+  createResetCode,
+  verifyAndConsumeResetCode,
+} from '../server/services/passwordReset.ts';
 import { repository } from '../server/db/repository.ts';
 import {
   attachYouTubeFallback,
@@ -653,5 +658,46 @@ describe('Code Studio 5-Tool Engine & HTML/CSS/JS Compiler', () => {
     parser3.push('<analysis>Root cause: missing canvas element in index.html.</analysis>');
     parser3.finish();
     assert.equal(analysis, 'Root cause: missing canvas element in index.html.');
+  });
+});
+
+describe('Password Reset Verification Codes', () => {
+  it('verifies a valid 6-digit code once and rejects reuse', () => {
+    clearResetStoreForTests();
+    const created = createResetCode('Reader@Example.com', { now: 1000 });
+    assert.equal(created.ok, true);
+    if (!created.ok) return;
+    assert.match(created.code, /^\d{6}$/);
+
+    const ok = verifyAndConsumeResetCode('reader@example.com', created.code, { now: 2000 });
+    assert.deepEqual(ok, { ok: true });
+
+    const reuse = verifyAndConsumeResetCode('reader@example.com', created.code, { now: 3000 });
+    assert.equal(reuse.ok, false);
+    assert.equal(reuse.reason, 'missing');
+  });
+
+  it('enforces cooldown, expiration, and max invalid attempts', () => {
+    clearResetStoreForTests();
+    const first = createResetCode('a@example.com', { now: 1000, ttlMs: 5000 });
+    assert.equal(first.ok, true);
+    const blocked = createResetCode('a@example.com', { now: 2000, ttlMs: 5000 });
+    assert.equal(blocked.ok, false);
+
+    const expired = verifyAndConsumeResetCode('a@example.com', first.ok ? first.code : '000000', { now: 7000 });
+    assert.equal(expired.ok, false);
+    assert.equal(expired.reason, 'expired');
+
+    const second = createResetCode('b@example.com', { now: 1000 });
+    assert.equal(second.ok, true);
+    const wrong = second.ok && second.code === '111111' ? '222222' : '111111';
+    for (let i = 0; i < 4; i++) {
+      const r = verifyAndConsumeResetCode('b@example.com', wrong, { now: 2000 });
+      assert.equal(r.ok, false);
+      assert.equal(r.reason, 'invalid');
+    }
+    const locked = verifyAndConsumeResetCode('b@example.com', wrong, { now: 2000 });
+    assert.equal(locked.ok, false);
+    assert.equal(locked.reason, 'too_many_attempts');
   });
 });

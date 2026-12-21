@@ -36,7 +36,15 @@ export const CLEAR_DRAFT_COMMAND_RE =
 
 /** Detects when a Code Studio prompt references the linked Write post/notes/material. */
 export const REFERENCES_POST_RE =
-  /\b(post|article|notes?|material|content|draft|write tab|written|text|lesson|essay|blog|topic|story|artikel|catatan|materi|tulisan|مقال|محتوى|ملاحظات|درس)\b/i;
+  /\b(post|article|notes?|material|content|draft|write tab|written|text|lesson|essay|blog|topic|story|quiz|questions?|flashcards?|vocab(?:ulary)?|words?|phrases?|chapter|summary|source|based on|my writing|from it|artikel|catatan|materi|tulisan|مقال|محتوى|ملاحظات|درس)\b/i;
+
+/** Detects pure conversational questions / brainstorming that shouldn't mutate code or draft. */
+export const QUESTION_INTENT_RE =
+  /^\s*(what|why|how|when|where|who|which|can you explain|explain|tell me|describe|summarize|give me ideas|brainstorm|suggest titles|list|is there|are there|does this|do i)\b/i;
+
+/** Detects explicit commands to mutate, fix, add, or update even if phrased as a question. */
+export const MUTATION_VERB_RE =
+  /\b(add|create|build|make|change|update|edit|modify|replace|remove|delete|fix|debug|repair|patch|refactor|style|color|move|resize|rename|translate|rewrite|expand|shorten|polish|improve|insert|append|clear|reset|implement|convert|turn this into|generate|write)\b/i;
 
 /** Detects when a Code Studio prompt specifically mentions CSS / styling / colors / layout. */
 export const MENTIONS_CSS_RE =

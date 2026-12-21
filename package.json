@@ -14,7 +14,7 @@
     "node": ">=20.19.0"
   },
   "scripts": {
-    "dev": "node scripts/dev.mjs",
+    "dev": "tauri dev",
     "dev:web": "node scripts/dev.mjs --web",
     "dev:server": "tsx server.ts",
     "dev:renderer": "vite --port 3000 --strictPort",
@@ -35,7 +35,7 @@
     "make:icons": "tauri icon src-tauri/icons/icon.png",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/companion.test.ts",
+    "test": "tsx --test tests/companion.test.ts tests/agents.test.ts",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
     "test:all": "npm run typecheck && npm run test && npm run test:rust",
     "cargo:check": "cargo check --manifest-path src-tauri/Cargo.toml",
