@@ -10,6 +10,7 @@ import {
   useSupabaseEdgeFunctions,
 } from '../config/env.ts';
 import { invokeSupabaseEdgeFunction } from '../db/supabase.ts';
+import { resolveDeepSeekApiConfig } from '../../src/utils/aiModels.ts';
 import type { AIMode } from '../../src/types/index.ts';
 export {
   runCodeStudioAgent as generateInteractiveCode,
@@ -321,6 +322,7 @@ export async function runAiTutorChat(params: {
     posts: params.posts || [],
   });
 
+  const tutorModelCfg = resolveDeepSeekApiConfig(params.model);
   const data = await callDeepSeekAgent<{
     answer?: string;
     reply?: string;
@@ -334,7 +336,9 @@ export async function runAiTutorChat(params: {
     // newer versions that support structured fields.
     message: groundedPrompt,
     mode: params.mode,
-    ...(params.model ? { model: params.model } : {}),
+    model: tutorModelCfg.apiModel,
+    thinking: { type: tutorModelCfg.thinking },
+    reasoningEffort: tutorModelCfg.reasoningEffort,
     history: compactHistory(params.history),
     systemPrompt: buildSystemPrompt(params.mode),
     prompt: groundedPrompt,
@@ -399,6 +403,7 @@ export async function generateArticleDraft(params: {
     ? `CURRENT DRAFT TITLE: ${params.currentTitle || '(untitled)'}\nCURRENT DRAFT BODY:\n${(params.currentContent || '').slice(0, 8000)}${codeBlock}\n\nEDIT REQUEST: ${params.prompt}\n\nRead the current draft carefully and apply the requested edits while preserving the author's voice.`
     : `${params.prompt}${codeBlock}`;
 
+  const genModelCfg = resolveDeepSeekApiConfig(params.model);
   const data = await callDeepSeekAgent<{
     title?: string;
     content?: string;
@@ -408,7 +413,9 @@ export async function generateArticleDraft(params: {
     action: 'generate',
     prompt: fullPrompt,
     tone: params.tone,
-    ...(params.model ? { model: params.model } : {}),
+    model: genModelCfg.apiModel,
+    thinking: { type: genModelCfg.thinking },
+    reasoningEffort: genModelCfg.reasoningEffort,
     systemPrompt:
       'You are an expert editorial agent for Companion with read, write, update, and clear awareness. Return structured JSON with a crisp headline ("title"), rich Markdown body ("content" with clear subheadings, clean paragraphs, and 2-3 relevant hashtags at the end), a "category" strictly from ["Study Notes", "Discussion", "Question", "Resources", "Tips"], and 3 hashtag "tags". If a CURRENT DRAFT or CODE STUDIO PROJECT is provided, use that full context accurately. Write in the same language as the prompt. Return ONLY valid JSON.',
   });

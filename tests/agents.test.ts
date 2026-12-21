@@ -15,8 +15,10 @@ import {
   isSafePublicUrl,
 } from '../server/services/webScraper.ts';
 import {
+  DEEPSEEK_MODELS,
   normalizeDeepSeekModelId,
   parseExplicitDeepSeekModel,
+  resolveDeepSeekApiConfig,
 } from '../src/utils/aiModels.ts';
 import { hasDraftContent } from '../src/utils/studioDrafts.ts';
 
@@ -78,14 +80,38 @@ describe('Agent Context Engineering Utilities', () => {
     }
   });
 
-  it('validates and normalizes DeepSeek model IDs strictly against the allowlist', () => {
-    assert.equal(normalizeDeepSeekModelId('deepseek-reasoner'), 'deepseek-reasoner');
-    assert.equal(normalizeDeepSeekModelId('auto'), 'auto');
-    assert.equal(normalizeDeepSeekModelId('unknown-model'), 'deepseek-chat');
-    assert.equal(parseExplicitDeepSeekModel('deepseek-chat'), 'deepseek-chat');
-    assert.equal(parseExplicitDeepSeekModel('deepseek-reasoner'), 'deepseek-reasoner');
+  it('validates official public DeepSeek V4 models, removes Server Default, and resolves API config', () => {
+    assert.equal(DEEPSEEK_MODELS.some((m) => (m.id as string) === 'auto'), false);
+    assert.equal(normalizeDeepSeekModelId('deepseek-flash'), 'deepseek-flash');
+    assert.equal(normalizeDeepSeekModelId('deepseek-flash:thinking'), 'deepseek-flash:thinking');
+    assert.equal(normalizeDeepSeekModelId('deepseek-v4-pro'), 'deepseek-v4-pro');
+    assert.equal(normalizeDeepSeekModelId('deepseek-v4-pro:thinking'), 'deepseek-v4-pro:thinking');
+    // Smooth migration of legacy saved preferences
+    assert.equal(normalizeDeepSeekModelId('auto'), 'deepseek-flash');
+    assert.equal(normalizeDeepSeekModelId('deepseek-chat'), 'deepseek-flash');
+    assert.equal(normalizeDeepSeekModelId('deepseek-reasoner'), 'deepseek-v4-pro:thinking');
+    assert.equal(normalizeDeepSeekModelId('unknown-model'), 'deepseek-flash');
+
+    assert.equal(parseExplicitDeepSeekModel('deepseek-flash'), 'deepseek-flash');
+    assert.equal(parseExplicitDeepSeekModel('deepseek-v4-pro:thinking'), 'deepseek-v4-pro:thinking');
     assert.equal(parseExplicitDeepSeekModel('auto'), undefined);
     assert.equal(parseExplicitDeepSeekModel('gpt-4o'), undefined);
+
+    assert.deepEqual(resolveDeepSeekApiConfig('deepseek-flash'), {
+      apiModel: 'deepseek-flash',
+      thinking: 'disabled',
+      reasoningEffort: 'none',
+    });
+    assert.deepEqual(resolveDeepSeekApiConfig('deepseek-flash:thinking'), {
+      apiModel: 'deepseek-flash',
+      thinking: 'enabled',
+      reasoningEffort: 'high',
+    });
+    assert.deepEqual(resolveDeepSeekApiConfig('deepseek-v4-pro:thinking'), {
+      apiModel: 'deepseek-v4-pro',
+      thinking: 'enabled',
+      reasoningEffort: 'max',
+    });
   });
 });
 

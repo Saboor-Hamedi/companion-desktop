@@ -8,10 +8,16 @@
 // Deploy:
 //   npx supabase functions deploy companion-deepseek-ai --project-ref <ref>
 // Required secrets:
-//   npx supabase secrets set DEEPSEEK_API_KEY=sk-... DEEPSEEK_MODEL=deepseek-chat
+//   npx supabase secrets set DEEPSEEK_API_KEY=sk-... DEEPSEEK_MODEL=deepseek-flash
 
-const DEEPSEEK_URL = 'https://api.deepseek.com/chat/completions';
-const DEFAULT_MODEL = 'deepseek-chat';
+const DEFAULT_DEEPSEEK_URL = 'https://api.deepseek.com/chat/completions';
+const DEFAULT_MODEL = 'deepseek-flash';
+
+function getDeepSeekEndpoint(): string {
+  const custom = (Deno.env.get('DEEPSEEK_BASE_URL') || '').trim().replace(/\/+$/, '');
+  if (!custom) return DEFAULT_DEEPSEEK_URL;
+  return custom.endsWith('/chat/completions') ? custom : `${custom}/chat/completions`;
+}
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -21,11 +27,17 @@ const CORS_HEADERS: Record<string, string> = {
 
 type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 
+interface ThinkingConfig {
+  type?: 'enabled' | 'disabled';
+}
+
 interface ChatPayload {
   action?: 'chat' | 'code';
   message?: string;
   mode?: string;
   model?: string;
+  thinking?: ThinkingConfig;
+  reasoningEffort?: 'none' | 'low' | 'high' | 'max';
   stream?: boolean;
   responseFormat?: 'json' | 'text';
   messages?: ChatMessage[];
@@ -44,6 +56,8 @@ interface GeneratePayload {
   prompt?: string;
   tone?: string;
   model?: string;
+  thinking?: ThinkingConfig;
+  reasoningEffort?: 'none' | 'low' | 'high' | 'max';
   systemPrompt?: string;
 }
 
@@ -54,12 +68,44 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-function resolveDeepSeekModel(requestedModel?: string): string {
+interface ResolvedModelSpec {
+  model: string;
+  thinkingType?: 'enabled' | 'disabled';
+  reasoningEffort?: 'none' | 'low' | 'high' | 'max';
+}
+
+function resolveDeepSeekModelSpec(
+  requestedModel?: string,
+  thinking?: ThinkingConfig,
+  reasoningEffort?: string
+): ResolvedModelSpec {
   const clean = (requestedModel || '').trim();
-  if (clean === 'deepseek-chat' || clean === 'deepseek-reasoner') {
-    return clean;
+  let model = Deno.env.get('DEEPSEEK_MODEL') || DEFAULT_MODEL;
+  let thinkingType: 'enabled' | 'disabled' | undefined =
+    thinking?.type === 'enabled' || thinking?.type === 'disabled' ? thinking.type : undefined;
+  let effort: 'none' | 'low' | 'high' | 'max' | undefined =
+    reasoningEffort === 'none' ||
+    reasoningEffort === 'low' ||
+    reasoningEffort === 'high' ||
+    reasoningEffort === 'max'
+      ? reasoningEffort
+      : undefined;
+
+  if (clean === 'deepseek-flash' || clean === 'deepseek-v4-flash' || clean === 'deepseek-chat') {
+    model = 'deepseek-flash';
+  } else if (clean === 'deepseek-flash:thinking') {
+    model = 'deepseek-flash';
+    thinkingType = thinkingType ?? 'enabled';
+    effort = effort ?? 'high';
+  } else if (clean === 'deepseek-v4-pro') {
+    model = 'deepseek-v4-pro';
+  } else if (clean === 'deepseek-v4-pro:thinking' || clean === 'deepseek-reasoner') {
+    model = 'deepseek-v4-pro';
+    thinkingType = thinkingType ?? 'enabled';
+    effort = effort ?? 'max';
   }
-  return Deno.env.get('DEEPSEEK_MODEL') || DEFAULT_MODEL;
+
+  return { model, thinkingType, reasoningEffort: effort };
 }
 
 function resolveModelMaxCap(model: string): number {
@@ -102,7 +148,9 @@ async function callDeepSeek(
   temperature: number,
   maxTokens?: number,
   requestedModel?: string,
-  useJsonObject = true
+  useJsonObject = true,
+  thinking?: ThinkingConfig,
+  reasoningEffort?: string
 ): Promise<{
   content: string;
   reasoning?: string;
@@ -113,14 +161,17 @@ async function callDeepSeek(
   if (!apiKey) {
     throw new Error('DEEPSEEK_API_KEY is not configured in Supabase Edge Function secrets.');
   }
-  const model = resolveDeepSeekModel(requestedModel);
-  const modelMaxCap = resolveModelMaxCap(model);
+  const spec = resolveDeepSeekModelSpec(requestedModel, thinking, reasoningEffort);
+  const modelMaxCap = resolveModelMaxCap(spec.model);
+  const thinkingEnabled = spec.thinkingType === 'enabled';
 
   const reqBody: Record<string, unknown> = {
-    model,
+    model: spec.model,
     messages,
-    temperature,
     stream: false,
+    ...(thinkingEnabled ? {} : { temperature }),
+    ...(spec.thinkingType ? { thinking: { type: spec.thinkingType } } : {}),
+    ...(spec.reasoningEffort ? { reasoning_effort: spec.reasoningEffort } : {}),
     ...(Number.isFinite(maxTokens) && Number(maxTokens) > 0
       ? { max_tokens: Math.min(Number(maxTokens), modelMaxCap) }
       : {}),
@@ -129,7 +180,7 @@ async function callDeepSeek(
     reqBody.response_format = { type: 'json_object' };
   }
 
-  const res = await fetch(DEEPSEEK_URL, {
+  const res = await fetch(getDeepSeekEndpoint(), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -174,23 +225,26 @@ async function handleStream(payload: ChatPayload): Promise<Response> {
     return json({ error: 'A prompt or message is required.' }, 400);
   }
 
-  const model = resolveDeepSeekModel(payload.model);
-  const modelMaxCap = resolveModelMaxCap(model);
+  const spec = resolveDeepSeekModelSpec(payload.model, payload.thinking, payload.reasoningEffort);
+  const modelMaxCap = resolveModelMaxCap(spec.model);
+  const thinkingEnabled = spec.thinkingType === 'enabled';
   const temp =
     typeof payload.temperature === 'number' && Number.isFinite(payload.temperature)
       ? Math.max(0, Math.min(1.2, payload.temperature))
       : 0.25;
 
-  const upstream = await fetch(DEEPSEEK_URL, {
+  const upstream = await fetch(getDeepSeekEndpoint(), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      model,
+      model: spec.model,
       messages,
-      temperature: temp,
+      ...(thinkingEnabled ? {} : { temperature: temp }),
+      ...(spec.thinkingType ? { thinking: { type: spec.thinkingType } } : {}),
+      ...(spec.reasoningEffort ? { reasoning_effort: spec.reasoningEffort } : {}),
       stream: true,
       stream_options: { include_usage: true },
       ...(Number.isFinite(payload.maxTokens) && Number(payload.maxTokens) > 0
@@ -254,7 +308,9 @@ async function handleChat(payload: ChatPayload): Promise<Response> {
     temp,
     payload.maxTokens,
     payload.model,
-    !wantTextMode
+    !wantTextMode,
+    payload.thinking,
+    payload.reasoningEffort
   );
 
   if (wantTextMode) {
@@ -294,7 +350,15 @@ async function handleGenerate(payload: GeneratePayload): Promise<Response> {
     },
   ];
 
-  const result = await callDeepSeek(messages, 0.7, undefined, payload.model, true);
+  const result = await callDeepSeek(
+    messages,
+    0.7,
+    undefined,
+    payload.model,
+    true,
+    payload.thinking,
+    payload.reasoningEffort
+  );
   const parsed = parseJsonAnswer(result.content);
   if (!parsed || typeof parsed.title !== 'string' || typeof parsed.content !== 'string') {
     return json({ error: 'The model did not return a valid article JSON payload.' }, 502);

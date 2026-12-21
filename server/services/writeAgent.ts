@@ -245,8 +245,8 @@ export async function streamWriteAgent(
   const hasDraft = Boolean(baseTitle.trim() || baseContent.trim());
   const tone = (params.tone || 'Professional').trim();
   const kind = classifyWriteTask(params.prompt, hasDraft);
-  const activeModel = resolveAgentModelName('deepseek-chat', kind, params.model);
-  const edgeModelOverride = params.model && params.model !== 'auto' ? params.model : undefined;
+  const activeModel = resolveAgentModelName('deepseek-flash', kind, params.model);
+  const edgeModelOverride = params.model || activeModel;
 
   let workingTitle = baseTitle;
   let workingContent = baseContent;

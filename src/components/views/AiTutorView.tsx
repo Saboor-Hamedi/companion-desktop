@@ -130,7 +130,7 @@ export function AiTutorView({ onOpenPostById, onBack }: AiTutorViewProps) {
       const res = await api.aiChat({
         message: prompt,
         mode,
-        model: preferences.aiModel !== 'auto' ? preferences.aiModel : undefined,
+        model: preferences.aiModel,
         history: historyPayload,
       });
 

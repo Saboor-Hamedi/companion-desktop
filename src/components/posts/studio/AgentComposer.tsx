@@ -410,10 +410,10 @@ export function AgentComposer({
               size="xs"
               shape="studio"
               variant="ghost"
-              menuMinWidth={264}
+              menuMinWidth={296}
               disabled={generating}
               leadingIcon={<Cpu className="h-3 w-3" style={{ color: 'var(--accent-brand)' }} />}
-              className="max-w-[138px]"
+              className="max-w-[154px]"
             />
 
             {secondarySelect && (

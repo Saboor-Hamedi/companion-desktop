@@ -352,7 +352,7 @@ export function CodeStudioPanel({
             structuredErrors: currentStructuredErrors.length > 0 ? currentStructuredErrors : undefined,
             diagnostics: currentDiags.length > 0 ? currentDiags : undefined,
             mode: opts?.mode || agentMode,
-            model: preferences.aiModel !== 'auto' ? preferences.aiModel : undefined,
+            model: preferences.aiModel,
             history: historyPayload,
             postContext:
               title.trim() || postBody?.trim()

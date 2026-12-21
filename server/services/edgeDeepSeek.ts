@@ -18,6 +18,7 @@ import {
   isSupabaseConfigured,
   useSupabaseEdgeFunctions,
 } from '../config/env.ts';
+import { resolveDeepSeekApiConfig } from '../../src/utils/aiModels.ts';
 
 export interface EdgeChatMessage {
   role: 'user' | 'assistant';
@@ -158,10 +159,14 @@ export async function streamEdgeDeepSeekChat(
       { role: 'user' as const, content: userPrompt },
     ];
 
+    const apiConfig = resolveDeepSeekApiConfig(params.model);
     const bodyPayload: Record<string, unknown> = {
       action: 'code',
       stream: !compatJsonMode,
       responseFormat: compatJsonMode ? 'json' : 'text',
+      model: apiConfig.apiModel,
+      thinking: { type: apiConfig.thinking },
+      reasoningEffort: apiConfig.reasoningEffort,
       systemPrompt,
       history,
       message: userPrompt,
@@ -170,10 +175,6 @@ export async function streamEdgeDeepSeekChat(
       temperature: params.temperature,
       maxTokens: params.maxOutputTokens,
     };
-
-    if (params.model && params.model !== 'auto') {
-      bodyPayload.model = params.model;
-    }
 
     return fetch(endpoint, {
       method: 'POST',

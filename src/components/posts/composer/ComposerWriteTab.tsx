@@ -230,7 +230,7 @@ export function ComposerWriteTab({
         {
           prompt: text,
           tone,
-          model: preferences.aiModel !== 'auto' ? preferences.aiModel : undefined,
+          model: preferences.aiModel,
           currentTitle: title.trim() || undefined,
           currentContent: content.trim() || undefined,
           codeSummary,

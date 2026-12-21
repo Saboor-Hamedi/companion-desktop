@@ -96,8 +96,8 @@ export async function streamCodeStudioAgent(
   const hasAnyErrors =
     runtimeErrors.length > 0 || mergedDiagnostics.some((d) => d.severity === 'error');
   const kind = classifyTask(params, hasExisting, hasAnyErrors);
-  const activeModel = resolveAgentModelName('deepseek-chat', kind, params.model);
-  const edgeModelOverride = params.model && params.model !== 'auto' ? params.model : undefined;
+  const activeModel = resolveAgentModelName('deepseek-flash', kind, params.model);
+  const edgeModelOverride = params.model || activeModel;
 
   let workingFiles: StudioProjectFiles = { ...baseFiles };
   let allowFullFileWrites = true;
