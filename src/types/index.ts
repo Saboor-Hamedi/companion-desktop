@@ -231,6 +231,7 @@ export interface UserPreferences {
   hapticsEnabled: boolean;
   autoplayMedia: boolean;
   dataSaver: boolean;
+  aiModel: 'auto' | 'deepseek-chat' | 'deepseek-reasoner';
 }
 
 export interface SystemStatus {

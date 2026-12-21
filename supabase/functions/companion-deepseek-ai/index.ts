@@ -29,6 +29,7 @@ interface ChatPayload {
   action?: 'chat' | 'code';
   message?: string;
   mode?: string;
+  model?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   systemPrompt?: string;
   prompt?: string;
@@ -41,6 +42,7 @@ interface GeneratePayload {
   action: 'generate';
   prompt?: string;
   tone?: string;
+  model?: string;
   systemPrompt?: string;
 }
 
@@ -55,12 +57,18 @@ async function callDeepSeek(
   messages: ChatMessage[],
   temperature: number,
   maxTokens?: number,
+  requestedModel?: string,
 ): Promise<string> {
   const apiKey = Deno.env.get('DEEPSEEK_API_KEY');
   if (!apiKey) {
     throw new Error('DEEPSEEK_API_KEY is not configured for this Edge Function.');
   }
-  const model = Deno.env.get('DEEPSEEK_MODEL') || DEFAULT_MODEL;
+  const cleanRequested = (requestedModel || '').trim();
+  const validatedOverride =
+    cleanRequested === 'deepseek-chat' || cleanRequested === 'deepseek-reasoner'
+      ? cleanRequested
+      : '';
+  const model = validatedOverride || Deno.env.get('DEEPSEEK_MODEL') || DEFAULT_MODEL;
   // Respect DEEPSEEK_MAX_TOKENS env override; otherwise allow up to 32768 for
   // reasoner/flash/v4 models and 8192 for legacy deepseek-chat.
   const envCap = Number(Deno.env.get('DEEPSEEK_MAX_TOKENS'));
@@ -141,7 +149,7 @@ async function handleChat(payload: ChatPayload): Promise<Response> {
     typeof payload.temperature === 'number' && Number.isFinite(payload.temperature)
       ? Math.max(0, Math.min(1.2, payload.temperature))
       : 0.3;
-  const raw = await callDeepSeek(messages, temp, payload.maxTokens);
+  const raw = await callDeepSeek(messages, temp, payload.maxTokens, payload.model);
   const parsed = parseJsonAnswer(raw);
 
   if (parsed && typeof parsed.answer === 'string') {
@@ -171,7 +179,7 @@ async function handleGenerate(payload: GeneratePayload): Promise<Response> {
     },
   ];
 
-  const raw = await callDeepSeek(messages, 0.7);
+  const raw = await callDeepSeek(messages, 0.7, undefined, payload.model);
   const parsed = parseJsonAnswer(raw);
   if (!parsed || typeof parsed.title !== 'string' || typeof parsed.content !== 'string') {
     return json({ error: 'The model did not return a valid article JSON payload.' }, 502);

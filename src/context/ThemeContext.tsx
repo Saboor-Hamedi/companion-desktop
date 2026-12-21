@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReadingFontSize, ReadingTheme, UserPreferences } from '../types/index.ts';
+import { DEFAULT_DEEPSEEK_MODEL, normalizeDeepSeekModelId } from '../utils/aiModels.ts';
 
 const PREFS_STORAGE_KEY = 'companion_web_preferences_v1';
 
@@ -10,6 +11,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   hapticsEnabled: true,
   autoplayMedia: true,
   dataSaver: false,
+  aiModel: DEFAULT_DEEPSEEK_MODEL,
 };
 
 export const FONT_SCALE_META: Record<
@@ -86,6 +88,7 @@ function readStoredPreferences(): UserPreferences {
       autoplayMedia:
         typeof parsed.autoplayMedia === 'boolean' ? parsed.autoplayMedia : true,
       dataSaver: typeof parsed.dataSaver === 'boolean' ? parsed.dataSaver : false,
+      aiModel: normalizeDeepSeekModelId(parsed.aiModel),
     };
   } catch {
     return DEFAULT_PREFERENCES;

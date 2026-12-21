@@ -137,7 +137,7 @@ export function LivePreviewPane({
             title="Compile and run live preview (Ctrl/Cmd+Enter)"
           >
             <Play className="h-3 w-3 shrink-0 fill-current" />
-            <span>{previewUrl ? (dirtySinceRun ? 'Recompile' : 'Run') : 'Run Preview'}</span>
+            <span>{previewUrl && dirtySinceRun ? 'Recompile' : 'Run'}</span>
           </button>
 
           {previewUrl && (
@@ -297,29 +297,15 @@ export function LivePreviewPane({
             }}
           />
         ) : (
-          <div className="max-w-xs text-center">
-            <p className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+          <div className="max-w-xs select-none text-center">
+            <p className="text-xs font-medium tracking-tight" style={{ color: 'var(--text-secondary)' }}>
               Live Preview
             </p>
-            <p className="mt-1 text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            <p className="mt-1 text-[11px] leading-relaxed" style={{ color: 'var(--text-tertiary)' }}>
               {hasCode
-                ? 'Press Run Preview (or Ctrl/Cmd+Enter) to compile and play.'
-                : 'Ask the Agent to build a game or website, or write code on the left.'}
+                ? 'Press Run in the toolbar above or Ctrl/Cmd+Enter to launch.'
+                : 'Ask the Agent to build something, or write code in the editor.'}
             </p>
-            {hasCode && (
-              <button
-                type="button"
-                onClick={onRunPreview}
-                className="mt-3 inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[5px] px-3 text-xs font-semibold transition-opacity hover:opacity-90"
-                style={{
-                  backgroundColor: 'var(--accent-ink)',
-                  color: 'var(--text-inverse)',
-                }}
-              >
-                <Play className="h-3 w-3 fill-current" />
-                <span>Run Preview</span>
-              </button>
-            )}
           </div>
         )}
 

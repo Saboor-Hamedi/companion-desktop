@@ -308,6 +308,7 @@ export async function planRetrieval(message: string): Promise<RetrievalPlan> {
 export async function runAiTutorChat(params: {
   message: string;
   mode: AIMode;
+  model?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   posts?: RagPostContext[];
 }): Promise<{ answer: string; followUps: string[] }> {
@@ -333,6 +334,7 @@ export async function runAiTutorChat(params: {
     // newer versions that support structured fields.
     message: groundedPrompt,
     mode: params.mode,
+    ...(params.model ? { model: params.model } : {}),
     history: compactHistory(params.history),
     systemPrompt: buildSystemPrompt(params.mode),
     prompt: groundedPrompt,
@@ -364,6 +366,7 @@ export async function runAiTutorChat(params: {
 export async function generateArticleDraft(params: {
   prompt: string;
   tone: string;
+  model?: string;
   currentTitle?: string;
   currentContent?: string;
   codeSummary?: string;
@@ -405,6 +408,7 @@ export async function generateArticleDraft(params: {
     action: 'generate',
     prompt: fullPrompt,
     tone: params.tone,
+    ...(params.model ? { model: params.model } : {}),
     systemPrompt:
       'You are an expert editorial agent for Companion with read, write, update, and clear awareness. Return structured JSON with a crisp headline ("title"), rich Markdown body ("content" with clear subheadings, clean paragraphs, and 2-3 relevant hashtags at the end), a "category" strictly from ["Study Notes", "Discussion", "Question", "Resources", "Tips"], and 3 hashtag "tags". If a CURRENT DRAFT or CODE STUDIO PROJECT is provided, use that full context accurately. Write in the same language as the prompt. Return ONLY valid JSON.',
   });

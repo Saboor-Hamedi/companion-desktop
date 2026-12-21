@@ -20,12 +20,17 @@ import type {
   ProductAssetSummary,
   ProductType,
 } from '../../../types/index.ts';
-import { POST_TONES, THUMBNAIL_STYLES } from '../../../utils/posts.ts';
+import { THUMBNAIL_STYLES } from '../../../utils/posts.ts';
 import { extractYouTubeId } from '../../../utils/youtube.ts';
+import { useTheme } from '../../../context/ThemeContext.tsx';
 import { api } from '../../../services/api.ts';
 import { MarkdownContent } from '../../ui/MarkdownContent.tsx';
 import { YouTubeEmbed } from '../YouTubeEmbed.tsx';
 import { AgentRailPane, type AgentRailMessage } from '../studio/AgentRailPane.tsx';
+import {
+  WRITE_QUICK_COMMANDS,
+  WRITE_TONE_OPTIONS,
+} from '../studio/agentComposerPresets.ts';
 import { useAgentPersistence } from '../studio/useAgentPersistence.ts';
 import {
   WriteSettingsPopover,
@@ -151,10 +156,11 @@ export function ComposerWriteTab({
   onToggleAiDrawer,
   onChangeAiPrompt,
 }: ComposerWriteTabProps) {
+  const { preferences } = useTheme();
   const [previewMode, setPreviewMode] = useState(false);
   const [textDir, setTextDir] = useState<'auto' | 'ltr' | 'rtl'>('auto');
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [agentWidth, setAgentWidth] = useState(280);
+  const [agentWidth, setAgentWidth] = useState(304);
   const [resizingAgent, setResizingAgent] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [stepLabel, setStepLabel] = useState('');
@@ -224,6 +230,7 @@ export function ComposerWriteTab({
         {
           prompt: text,
           tone,
+          model: preferences.aiModel !== 'auto' ? preferences.aiModel : undefined,
           currentTitle: title.trim() || undefined,
           currentContent: content.trim() || undefined,
           codeSummary,
@@ -663,24 +670,14 @@ export function ComposerWriteTab({
                 )}
               </>
             }
-            footerTop={
-              <div className="flex flex-wrap items-center gap-1">
-                {POST_TONES.map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => onChangeTone(t)}
-                    className="h-5 cursor-pointer rounded-[4px] px-2 text-[10px] font-medium transition-colors"
-                    style={{
-                      backgroundColor: tone === t ? 'var(--bg-muted)' : 'transparent',
-                      color: tone === t ? 'var(--text-primary)' : 'var(--text-secondary)',
-                    }}
-                  >
-                    {t}
-                  </button>
-                ))}
-              </div>
-            }
+            secondarySelect={{
+              ariaLabel: 'Writing tone',
+              value: tone,
+              options: WRITE_TONE_OPTIONS,
+              onChange: (next) => onChangeTone(next as PostTone),
+              menuMinWidth: 224,
+            }}
+            quickCommands={WRITE_QUICK_COMMANDS}
             onChangePrompt={onChangeAiPrompt}
             onSend={(override) => void handleSendToAgent(override)}
             onStop={handleStopAgent}

@@ -13,6 +13,10 @@ import {
   extractUrlsFromText,
   isSafePublicUrl,
 } from '../server/services/webScraper.ts';
+import {
+  normalizeDeepSeekModelId,
+  parseExplicitDeepSeekModel,
+} from '../src/utils/aiModels.ts';
 
 describe('Web Scraper URL Extraction & SSRF Protection', () => {
   it('extracts up to 2 unique clean HTTP(S) URLs from text', () => {
@@ -58,16 +62,28 @@ describe('Agent Context Engineering Utilities', () => {
     assert.match(facts, /Missing in index\.html: #autoBtn/);
   });
 
-  it('routes lightweight chat turns to DEEPSEEK_FAST_MODEL when configured', () => {
+  it('routes lightweight chat turns to DEEPSEEK_FAST_MODEL when configured unless explicitly overridden', () => {
     const prev = process.env.DEEPSEEK_FAST_MODEL;
     try {
       process.env.DEEPSEEK_FAST_MODEL = 'deepseek-fast';
       assert.equal(resolveAgentModelName('deepseek-chat', 'chat'), 'deepseek-fast');
+      assert.equal(resolveAgentModelName('deepseek-chat', 'chat', 'auto'), 'deepseek-fast');
+      assert.equal(resolveAgentModelName('deepseek-chat', 'chat', 'deepseek-reasoner'), 'deepseek-reasoner');
       assert.equal(resolveAgentModelName('deepseek-chat', 'build'), 'deepseek-chat');
     } finally {
       if (prev === undefined) delete process.env.DEEPSEEK_FAST_MODEL;
       else process.env.DEEPSEEK_FAST_MODEL = prev;
     }
+  });
+
+  it('validates and normalizes DeepSeek model IDs strictly against the allowlist', () => {
+    assert.equal(normalizeDeepSeekModelId('deepseek-reasoner'), 'deepseek-reasoner');
+    assert.equal(normalizeDeepSeekModelId('auto'), 'auto');
+    assert.equal(normalizeDeepSeekModelId('unknown-model'), 'deepseek-chat');
+    assert.equal(parseExplicitDeepSeekModel('deepseek-chat'), 'deepseek-chat');
+    assert.equal(parseExplicitDeepSeekModel('deepseek-reasoner'), 'deepseek-reasoner');
+    assert.equal(parseExplicitDeepSeekModel('auto'), undefined);
+    assert.equal(parseExplicitDeepSeekModel('gpt-4o'), undefined);
   });
 });
 

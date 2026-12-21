@@ -6,10 +6,9 @@
  * smart auto-scroll, 1-click revert, and an auto-growing composer.
  * Modularization rule: keep every source file strictly <= 700 lines.
  */
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
-  ArrowUp,
   Check,
   ChevronDown,
   ChevronRight,
@@ -18,13 +17,18 @@ import {
   Loader2,
   PanelRightClose,
   RotateCcw,
-  Square,
   Trash2,
 } from 'lucide-react';
+import type { DeepSeekModelId } from '../../../utils/aiModels.ts';
+import {
+  AgentComposer,
+  type AgentComposerSecondarySelect,
+  type AgentQuickCommand,
+} from './AgentComposer.tsx';
 import { AgentMarkdown } from './AgentMarkdown.tsx';
 import { ChangeDiffCard, type AgentChangeDiffItem } from './ChangeDiffCard.tsx';
 
-export type { AgentChangeDiffItem };
+export type { AgentChangeDiffItem, AgentComposerSecondarySelect, AgentQuickCommand };
 
 export interface AgentRailMessage {
   id: string;
@@ -60,6 +64,13 @@ export interface AgentRailPaneProps {
   checkpoints?: AgentRailCheckpointSummary[];
   contextBar?: React.ReactNode;
   footerTop?: React.ReactNode;
+  /** Contextual secondary BentoSelect inside the shared composer (e.g. Tone or Mode). */
+  secondarySelect?: AgentComposerSecondarySelect;
+  /** Contextual slash/quick commands inside the shared composer. */
+  quickCommands?: AgentQuickCommand[];
+  /** Optional explicit DeepSeek model override (defaults to ThemeContext preference). */
+  selectedModel?: DeepSeekModelId;
+  onChangeModel?: (next: DeepSeekModelId) => void;
   onChangePrompt: (next: string) => void;
   onSend: (overridePrompt?: string) => void;
   onStop?: () => void;
@@ -145,6 +156,10 @@ export function AgentRailPane({
   checkpoints = [],
   contextBar,
   footerTop,
+  secondarySelect,
+  quickCommands,
+  selectedModel,
+  onChangeModel,
   onChangePrompt,
   onSend,
   onStop,
@@ -155,11 +170,15 @@ export function AgentRailPane({
   onCollapse,
 }: AgentRailPaneProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const stickToBottomRef = useRef(true);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [dragOverLink, setDragOverLink] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+
+  const promptHistory = useMemo(
+    () => messages.filter((m) => m.role === 'user' && m.text.trim()).map((m) => m.text),
+    [messages]
+  );
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -174,23 +193,6 @@ export function AgentRailPane({
       el.scrollTop = el.scrollHeight;
     }
   }, [messages, stepLabel, generating]);
-
-  /** Smoothly syncs composer height before paint without resetting on every keystroke. */
-  useLayoutEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    const minHeight = 36;
-    const maxHeight = 132;
-    if (!prompt) {
-      el.style.height = `${minHeight}px`;
-      el.style.overflowY = 'hidden';
-      return;
-    }
-    el.style.height = `${minHeight}px`;
-    const nextHeight = Math.min(Math.max(el.scrollHeight, minHeight), maxHeight);
-    el.style.height = `${nextHeight}px`;
-    el.style.overflowY = el.scrollHeight > maxHeight ? 'auto' : 'hidden';
-  }, [prompt]);
 
   const handleCopy = async (id: string, text: string) => {
     try {
@@ -599,78 +601,25 @@ export function AgentRailPane({
         )}
       </div>
 
-      {/* Bottom Auto-Growing Composer */}
-      <div
-        className="shrink-0 space-y-1.5 border-t p-2"
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-hairline)',
+      {/* Single Shared Studio Composer (Post & Code Studio) */}
+      <AgentComposer
+        prompt={prompt}
+        placeholder={placeholder}
+        generating={generating}
+        promptHistory={promptHistory}
+        secondarySelect={secondarySelect}
+        quickCommands={quickCommands}
+        alertBanner={footerTop}
+        dragOverLink={dragOverLink}
+        selectedModel={selectedModel}
+        onChangeModel={onChangeModel}
+        onChangePrompt={onChangePrompt}
+        onSend={(override) => {
+          stickToBottomRef.current = true;
+          onSend(override);
         }}
-      >
-        {footerTop}
-
-        <div
-          className="flex items-end gap-1.5 rounded-[6px] border px-2 py-1.5 transition-colors focus-within:border-[var(--border-strong)]"
-          style={{
-            backgroundColor: 'var(--bg-canvas)',
-            borderColor: 'var(--border-hairline)',
-          }}
-        >
-          <textarea
-            ref={textareaRef}
-            rows={1}
-            value={prompt}
-            onChange={(e) => onChangePrompt(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                stickToBottomRef.current = true;
-                onSend();
-              }
-            }}
-            placeholder={placeholder}
-            className="flex-1 resize-none border-0 bg-transparent py-1 text-xs leading-[18px] outline-none"
-            style={{ color: 'var(--text-primary)', minHeight: '36px', maxHeight: '132px' }}
-          />
-          {generating && onStop ? (
-            <button
-              type="button"
-              onClick={onStop}
-              aria-label="Stop generation"
-              title="Stop generating"
-              className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[5px] transition-opacity hover:opacity-90"
-              style={{
-                backgroundColor: 'var(--status-error)',
-                color: '#ffffff',
-              }}
-            >
-              <Square className="h-2.5 w-2.5 fill-current" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={generating || !prompt.trim()}
-              onClick={() => {
-                stickToBottomRef.current = true;
-                onSend();
-              }}
-              aria-label="Send to agent"
-              title="Send (Enter)"
-              className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[5px] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
-              style={{
-                backgroundColor: 'var(--accent-ink)',
-                color: 'var(--text-inverse)',
-              }}
-            >
-              {generating ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <ArrowUp className="h-3 w-3" />
-              )}
-            </button>
-          )}
-        </div>
-      </div>
+        onStop={onStop}
+      />
     </aside>
   );
 }

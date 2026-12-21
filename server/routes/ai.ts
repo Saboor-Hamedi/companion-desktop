@@ -22,6 +22,7 @@ import { requirePermission } from '../services/rbac.ts';
 import { requireAuth } from '../services/session.ts';
 import { scrapeWebUrl } from '../services/webScraper.ts';
 import type { AIMode } from '../../src/types/index.ts';
+import { parseExplicitDeepSeekModel } from '../../src/utils/aiModels.ts';
 
 export const aiRouter = Router();
 
@@ -94,9 +95,11 @@ aiRouter.post('/chat', requireAuth, requirePermission('ai:chat'), aiRateLimit, a
       url: `${baseUrl}/post/${p.id}`,
     }));
 
+    const model = parseExplicitDeepSeekModel(req.body?.model);
     const aiResult = await runAiTutorChat({
       message,
       mode,
+      model,
       history,
       posts: ragContext,
     });
@@ -130,9 +133,11 @@ aiRouter.post('/generate', requireAuth, requirePermission('ai:generate'), aiRate
       return;
     }
 
+    const model = parseExplicitDeepSeekModel(req.body?.model);
     const draft = await generateArticleDraft({
       prompt,
       tone,
+      model,
       currentTitle,
       currentContent,
       codeSummary,
@@ -159,6 +164,7 @@ aiRouter.post(
     }
 
     const tone = String(req.body?.tone || 'Professional').trim();
+    const model = parseExplicitDeepSeekModel(req.body?.model);
     const currentTitle =
       typeof req.body?.currentTitle === 'string' ? req.body.currentTitle : undefined;
     const currentContent =
@@ -196,7 +202,7 @@ aiRouter.post(
 
     try {
       await streamWriteAgent(
-        { prompt, tone, currentTitle, currentContent, codeSummary, history },
+        { prompt, tone, model, currentTitle, currentContent, codeSummary, history },
         writeEvent,
         abortController.signal
       );
@@ -313,6 +319,7 @@ function parseCodeAgentBody(body: Record<string, unknown> | undefined): CodeAgen
           content: typeof rawPostCtx.content === 'string' ? rawPostCtx.content : '',
         }
       : undefined;
+  const model = parseExplicitDeepSeekModel(body?.model);
   return {
     prompt,
     productType,
@@ -322,6 +329,7 @@ function parseCodeAgentBody(body: Record<string, unknown> | undefined): CodeAgen
     structuredErrors,
     diagnostics,
     mode,
+    model,
     history,
     postContext,
   };

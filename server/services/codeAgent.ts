@@ -96,6 +96,7 @@ export async function streamCodeStudioAgent(
   const hasAnyErrors =
     runtimeErrors.length > 0 || mergedDiagnostics.some((d) => d.severity === 'error');
   const kind = classifyTask(params, hasExisting, hasAnyErrors);
+  const activeModel = resolveAgentModelName(direct.model, kind, params.model);
 
   let workingFiles: StudioProjectFiles = { ...baseFiles };
   let allowFullFileWrites = true;
@@ -231,7 +232,7 @@ export async function streamCodeStudioAgent(
     temperature: number
   ) => {
     const stream = streamText({
-      model: provider.chat(resolveAgentModelName(direct.model, kind)),
+      model: provider.chat(activeModel),
       system,
       messages,
       temperature,
@@ -256,7 +257,7 @@ export async function streamCodeStudioAgent(
         lastFinishReason = String(part.finishReason || '');
       } else if (part.type === 'error') {
         capturedError = part.error;
-        throw new Error(formatFriendlyAiError(part.error, direct.model));
+        throw new Error(formatFriendlyAiError(part.error, activeModel));
       }
     }
 
@@ -272,7 +273,7 @@ export async function streamCodeStudioAgent(
     }
   };
 
-  const maxBudget = resolveTaskTokenBudget(kind, direct.model);
+  const maxBudget = resolveTaskTokenBudget(kind, activeModel);
   const systemPrompt = buildSystemPrompt(kind, hasAnyErrors);
   const initialMessages = buildUserMessages(params, baseFiles, kind, runtimeErrors, mergedDiagnostics);
   try {
@@ -310,10 +311,10 @@ export async function streamCodeStudioAgent(
     }
     parser.finish();
   } catch (err) {
-    throw new Error(formatFriendlyAiError(err, direct.model));
+    throw new Error(formatFriendlyAiError(err, activeModel));
   }
   console.log(
-    `[code-agent] model=${direct.model} kind=${kind} maxOut=${maxBudget} finish=${lastFinishReason || 'ok'} in=${totalUsage.inputTokens} out=${totalUsage.outputTokens}`
+    `[code-agent] model=${activeModel} kind=${kind} maxOut=${maxBudget} finish=${lastFinishReason || 'ok'} in=${totalUsage.inputTokens} out=${totalUsage.outputTokens}`
   );
 
   // Automatic surgical retry if any <edit> block failed to match target lines
@@ -380,7 +381,7 @@ export async function streamCodeStudioAgent(
   }
 
   if (capturedError && !summaryText.trim() && toolLog.length === 0) {
-    throw new Error(formatFriendlyAiError(capturedError, direct.model));
+    throw new Error(formatFriendlyAiError(capturedError, activeModel));
   }
 
   let changed =
@@ -468,17 +469,17 @@ export async function streamCodeStudioAgent(
   if (!trimmedSummary && !changed) {
     if (lastFinishReason === 'length') {
       throw new Error(
-        `Model "${direct.model}" hit its ${maxBudget}-token output limit (${totalUsage.outputTokens} output tokens) before finishing. If you just edited .env, restart the server so DEEPSEEK_MODEL takes effect, or try a simpler prompt.`
+        `Model "${activeModel}" hit its ${maxBudget}-token output limit (${totalUsage.outputTokens} output tokens) before finishing. Try switching models or shortening your prompt.`
       );
     }
     throw new Error(
-      `The AI model ("${direct.model}") returned an empty response. Check DEEPSEEK_MODEL and your API balance in .env.`
+      `The AI model ("${activeModel}") returned an empty response. Check DEEPSEEK_MODEL and your API balance in .env.`
     );
   }
 
   const synthesizedSummary =
     changes.length > 0
-      ? `Updated ${changes.map((c) => `\`${c.label}\` (+${c.added}/-${c.removed})`).join(', ')}. Hit Run Preview to test the change and let me know what you'd like to tweak next.`
+      ? `Updated ${changes.map((c) => `\`${c.label}\` (+${c.added}/-${c.removed})`).join(', ')}. Click Run to test the change and let me know what you'd like to tweak next.`
       : 'Updated your Code Studio files. Let me know what you would like to change next!';
 
   const result: CodeAgentResult = {

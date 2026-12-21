@@ -38,6 +38,7 @@ const MAX_CONTINUATION_PASSES = 2;
 export interface WriteAgentRequest {
   prompt: string;
   tone?: string;
+  model?: string;
   currentTitle?: string;
   currentContent?: string;
   codeSummary?: string;
@@ -244,6 +245,7 @@ export async function streamWriteAgent(
   const hasDraft = Boolean(baseTitle.trim() || baseContent.trim());
   const tone = (params.tone || 'Professional').trim();
   const kind = classifyWriteTask(params.prompt, hasDraft);
+  const activeModel = resolveAgentModelName(direct.model, kind, params.model);
 
   let workingTitle = baseTitle;
   let workingContent = baseContent;
@@ -478,7 +480,7 @@ export async function streamWriteAgent(
     temperature: number
   ) => {
     const stream = streamText({
-      model: provider.chat(resolveAgentModelName(direct.model, kind)),
+      model: provider.chat(activeModel),
       system,
       messages,
       temperature,
@@ -504,7 +506,7 @@ export async function streamWriteAgent(
         lastFinishReason = String(part.finishReason || '');
       } else if (part.type === 'error') {
         capturedError = part.error;
-        throw new Error(formatFriendlyAiError(part.error, direct.model));
+        throw new Error(formatFriendlyAiError(part.error, activeModel));
       }
     }
 
@@ -521,7 +523,7 @@ export async function streamWriteAgent(
     }
   };
 
-  const maxBudget = resolveWriteTokenBudget(kind, direct.model);
+  const maxBudget = resolveWriteTokenBudget(kind, activeModel);
   const systemPrompt = buildWriteSystemPrompt(kind, tone);
   const initialMessages = buildWriteMessages(params, kind, scrapedContext);
   try {
@@ -559,7 +561,7 @@ export async function streamWriteAgent(
     }
     drain(true);
   } catch (err) {
-    throw new Error(formatFriendlyAiError(err, direct.model));
+    throw new Error(formatFriendlyAiError(err, activeModel));
   }
 
   // Automatic surgical retry if any <edit> block failed to match target text
@@ -593,7 +595,7 @@ export async function streamWriteAgent(
   }
 
   if (capturedError && !summaryText.trim() && tools.length === 0) {
-    throw new Error(formatFriendlyAiError(capturedError, direct.model));
+    throw new Error(formatFriendlyAiError(capturedError, activeModel));
   }
 
   const changed = workingTitle !== baseTitle || workingContent !== baseContent;
@@ -602,7 +604,7 @@ export async function streamWriteAgent(
     if (lastFinishReason === 'length') {
       throw new Error('The response hit the output token limit before finishing. Try a shorter request.');
     }
-    throw new Error(`The AI model ("${direct.model}") returned an empty response. Check your .env API key and balance.`);
+    throw new Error(`The AI model ("${activeModel}") returned an empty response. Check your .env API key and balance.`);
   }
 
   const fallbackWriteSummary =

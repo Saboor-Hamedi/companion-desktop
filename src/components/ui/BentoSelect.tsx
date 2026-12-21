@@ -5,6 +5,10 @@ import { Check, ChevronDown } from 'lucide-react';
 export interface BentoSelectOption<T extends string = string> {
   value: T;
   label: string;
+  /** Compact label rendered in the closed trigger button (defaults to `label`). */
+  shortLabel?: string;
+  /** Subtle right-aligned metadata tag inside the option row (e.g. cost or tier). */
+  badge?: string;
   description?: string;
   disabled?: boolean;
 }
@@ -17,9 +21,12 @@ interface BentoSelectProps<T extends string = string> {
   ariaLabel?: string;
   placeholder?: string;
   disabled?: boolean;
-  size?: 'sm' | 'md';
-  shape?: 'pill' | 'rounded';
+  size?: 'xs' | 'sm' | 'md';
+  shape?: 'pill' | 'rounded' | 'studio';
+  variant?: 'default' | 'ghost';
   align?: 'left' | 'right';
+  menuMinWidth?: number;
+  leadingIcon?: React.ReactNode;
   className?: string;
 }
 
@@ -40,7 +47,10 @@ export function BentoSelect<T extends string = string>({
   disabled = false,
   size = 'md',
   shape = 'pill',
+  variant = 'default',
   align = 'left',
+  menuMinWidth,
+  leadingIcon,
   className = '',
 }: BentoSelectProps<T>) {
   const generatedId = useId();
@@ -53,16 +63,18 @@ export function BentoSelect<T extends string = string>({
   const [pos, setPos] = useState<MenuPosition | null>(null);
 
   const selectedOption = options.find((opt) => opt.value === value);
+  const hasDescriptions = options.some((opt) => Boolean(opt.description));
 
   const updatePosition = useCallback(() => {
     const trigger = triggerRef.current;
     if (!trigger) return;
     const rect = trigger.getBoundingClientRect();
-    const rowHeight = size === 'sm' ? 32 : 36;
-    const estimatedMenuHeight = Math.min(options.length * rowHeight + 10, 260);
+    const rowHeight = hasDescriptions ? 48 : size === 'xs' ? 30 : size === 'sm' ? 32 : 36;
+    const estimatedMenuHeight = Math.min(options.length * rowHeight + 12, 280);
     const spaceBelow = window.innerHeight - rect.bottom;
     const openUpward = spaceBelow < estimatedMenuHeight + 16 && rect.top > spaceBelow;
-    const minWidth = Math.max(rect.width, 136);
+    const floorWidth = menuMinWidth ?? (hasDescriptions ? 228 : 136);
+    const minWidth = Math.min(Math.max(rect.width, floorWidth), window.innerWidth - 20);
 
     let left = align === 'right' ? rect.right - minWidth : rect.left;
     left = Math.max(10, Math.min(left, window.innerWidth - minWidth - 10));
@@ -73,7 +85,7 @@ export function BentoSelect<T extends string = string>({
       minWidth,
       openUpward,
     });
-  }, [align, options.length, size]);
+  }, [align, hasDescriptions, menuMinWidth, options.length, size]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -142,14 +154,28 @@ export function BentoSelect<T extends string = string>({
   }, [highlightedIndex, onChange, open, options, updatePosition]);
 
   const triggerSizing =
-    size === 'sm'
+    size === 'xs'
+      ? 'h-6.5 px-2 text-[11px] gap-1'
+      : size === 'sm'
       ? 'h-8 px-3 text-xs gap-1.5'
       : 'h-9 px-3.5 text-sm gap-2';
-  const optionSizing =
-    size === 'sm'
-      ? 'h-8 px-2.5 text-xs'
-      : 'h-9 px-3 text-sm';
-  const triggerRadius = shape === 'pill' ? 'rounded-full' : 'rounded-xl';
+
+  const optionSizing = hasDescriptions
+    ? size === 'xs'
+      ? 'px-2.5 py-1.5 text-[11.5px]'
+      : 'px-3 py-2 text-xs'
+    : size === 'xs'
+    ? 'h-7 px-2.5 text-[11.5px]'
+    : size === 'sm'
+    ? 'h-8 px-2.5 text-xs'
+    : 'h-9 px-3 text-sm';
+
+  const triggerRadius =
+    shape === 'pill' ? 'rounded-full' : shape === 'studio' ? 'rounded-[6px]' : 'rounded-xl';
+
+  const optionRadius = shape === 'studio' ? 'rounded-[7px]' : 'rounded-xl';
+
+  const isGhost = variant === 'ghost';
 
   return (
     <>
@@ -166,22 +192,39 @@ export function BentoSelect<T extends string = string>({
         onClick={() => {
           if (!disabled) setOpen((prev) => !prev);
         }}
-        className={`bento-input inline-flex cursor-pointer items-center justify-between font-medium transition-all disabled:cursor-not-allowed disabled:opacity-50 ${triggerSizing} ${triggerRadius} ${className}`}
-        style={{
-          backgroundColor: open ? 'var(--bg-surface)' : undefined,
-          borderColor: open
-            ? 'color-mix(in srgb, var(--accent-brand) 55%, var(--border-strong))'
-            : undefined,
-          boxShadow: open
-            ? '0 0 0 3px color-mix(in srgb, var(--accent-brand) 14%, transparent)'
-            : undefined,
-        }}
+        className={`${
+          isGhost
+            ? 'inline-flex cursor-pointer items-center justify-between border border-transparent font-medium transition-colors hover:bg-[var(--bg-muted)]'
+            : 'bento-input inline-flex cursor-pointer items-center justify-between font-medium transition-all'
+        } disabled:cursor-not-allowed disabled:opacity-50 ${triggerSizing} ${triggerRadius} ${className}`}
+        style={
+          isGhost
+            ? {
+                backgroundColor: open ? 'var(--bg-muted)' : 'transparent',
+                borderColor: open ? 'var(--border-hairline)' : 'transparent',
+                color: 'var(--text-primary)',
+              }
+            : {
+                backgroundColor: open ? 'var(--bg-surface)' : undefined,
+                borderColor: open
+                  ? 'color-mix(in srgb, var(--accent-brand) 55%, var(--border-strong))'
+                  : undefined,
+                boxShadow: open
+                  ? '0 0 0 3px color-mix(in srgb, var(--accent-brand) 14%, transparent)'
+                  : undefined,
+              }
+        }
       >
-        <span className="truncate text-left" style={{ color: 'var(--text-primary)' }}>
-          {selectedOption ? selectedOption.label : placeholder}
+        <span className="inline-flex min-w-0 items-center gap-1.5 text-left" style={{ color: 'var(--text-primary)' }}>
+          {leadingIcon && <span className="shrink-0 opacity-75">{leadingIcon}</span>}
+          <span className="truncate">
+            {selectedOption ? selectedOption.shortLabel ?? selectedOption.label : placeholder}
+          </span>
         </span>
         <ChevronDown
-          className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
+          className={`${size === 'xs' ? 'h-3 w-3' : 'h-3.5 w-3.5'} shrink-0 transition-transform duration-200 ${
+            open ? 'rotate-180' : ''
+          }`}
           style={{ color: 'var(--text-secondary)' }}
           aria-hidden="true"
         />
@@ -196,7 +239,9 @@ export function BentoSelect<T extends string = string>({
             id={listboxId}
             role="listbox"
             aria-label={ariaLabel}
-            className="bento-select-popover fixed z-[90] max-h-64 overflow-y-auto p-1"
+            className={`bento-select-popover fixed z-[90] max-h-72 overflow-y-auto p-1 ${
+              shape === 'studio' ? '!rounded-[10px]' : ''
+            }`}
             style={{
               top: pos.openUpward ? undefined : pos.top,
               bottom: pos.openUpward ? window.innerHeight - pos.top : undefined,
@@ -223,7 +268,7 @@ export function BentoSelect<T extends string = string>({
                     setOpen(false);
                     triggerRef.current?.focus();
                   }}
-                  className={`flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl text-left font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${optionSizing}`}
+                  className={`flex w-full cursor-pointer items-center justify-between gap-2.5 text-left font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${optionSizing} ${optionRadius}`}
                   style={{
                     backgroundColor: isSelected
                       ? 'var(--tint-accent-bg)'
@@ -233,11 +278,23 @@ export function BentoSelect<T extends string = string>({
                     color: isSelected ? 'var(--accent-brand)' : 'var(--text-primary)',
                   }}
                 >
-                  <div className="min-w-0">
-                    <p className="truncate font-semibold">{opt.label}</p>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="truncate font-semibold">{opt.label}</p>
+                      {opt.badge && (
+                        <span
+                          className="shrink-0 font-mono text-[10px] font-medium tabular-nums"
+                          style={{
+                            color: isSelected ? 'var(--accent-brand)' : 'var(--text-tertiary)',
+                          }}
+                        >
+                          {opt.badge}
+                        </span>
+                      )}
+                    </div>
                     {opt.description && (
                       <p
-                        className="mt-0.5 truncate text-[11px] font-normal"
+                        className="mt-0.5 line-clamp-2 text-[10.5px] leading-snug font-normal"
                         style={{ color: 'var(--text-secondary)' }}
                       >
                         {opt.description}

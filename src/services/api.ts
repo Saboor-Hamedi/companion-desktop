@@ -426,6 +426,7 @@ export const api = {
   aiChat(payload: {
     message: string;
     mode: AIMode;
+    model?: string;
     history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   }): Promise<{ answer: string; followUps: string[]; recommendations: AIRecommendation[] }> {
     return request('/api/ai/chat', {
@@ -437,6 +438,7 @@ export const api = {
   aiGenerateDraft(payload: {
     prompt: string;
     tone: string;
+    model?: string;
     currentTitle?: string;
     currentContent?: string;
     codeSummary?: string;
@@ -457,6 +459,7 @@ export const api = {
     payload: {
       prompt: string;
       tone: string;
+      model?: string;
       currentTitle?: string;
       currentContent?: string;
       codeSummary?: string;
@@ -598,6 +601,7 @@ export const api = {
       suggestion?: string;
     }>;
     mode?: 'auto' | 'debug' | 'edit' | 'build';
+    model?: string;
     history?: Array<{ role: 'user' | 'assistant'; content: string }>;
     postContext?: { title: string; content: string };
   }): Promise<{
@@ -643,6 +647,7 @@ export const api = {
         suggestion?: string;
       }>;
       mode?: 'auto' | 'debug' | 'edit' | 'build';
+      model?: string;
       history?: Array<{ role: 'user' | 'assistant'; content: string }>;
       postContext?: { title: string; content: string };
     },

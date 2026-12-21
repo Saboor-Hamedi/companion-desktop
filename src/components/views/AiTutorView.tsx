@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpRight, Copy, Loader2, RotateCcw, Sparkles } from 'lucide-react';
 import { useNotifications } from '../../context/NotificationContext.tsx';
+import { useTheme } from '../../context/ThemeContext.tsx';
 import { api } from '../../services/api.ts';
 import type { AIMode, AIRecommendation } from '../../types/index.ts';
 import { formatPrice } from '../../utils/format.ts';
@@ -54,6 +55,7 @@ interface AiTutorViewProps {
  */
 export function AiTutorView({ onOpenPostById, onBack }: AiTutorViewProps) {
   const { notify } = useNotifications();
+  const { preferences } = useTheme();
   const [mode, setMode] = useState<AIMode>('ask');
   const [input, setInput] = useState('');
   const [turns, setTurns] = useState<TutorTurn[]>([]);
@@ -128,6 +130,7 @@ export function AiTutorView({ onOpenPostById, onBack }: AiTutorViewProps) {
       const res = await api.aiChat({
         message: prompt,
         mode,
+        model: preferences.aiModel !== 'auto' ? preferences.aiModel : undefined,
         history: historyPayload,
       });
 

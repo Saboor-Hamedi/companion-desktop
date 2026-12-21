@@ -57,6 +57,7 @@ export interface CodeAgentRequest {
   structuredErrors?: StudioRuntimeError[];
   diagnostics?: StudioDiagnostic[];
   mode?: 'auto' | 'debug' | 'edit' | 'build';
+  model?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   postContext?: { title: string; content: string };
 }

@@ -9,6 +9,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { useTheme } from '../../context/ThemeContext.tsx';
 import { api } from '../../services/api.ts';
 import type { ProductType, StudioProjectFiles } from '../../types/index.ts';
 import {
@@ -25,6 +26,10 @@ import {
   type StudioRuntimeError,
 } from '../../utils/studioDiagnostics.ts';
 import { AgentRailPane, type AgentRailMessage } from './studio/AgentRailPane.tsx';
+import {
+  CODE_MODE_OPTIONS,
+  CODE_QUICK_COMMANDS,
+} from './studio/agentComposerPresets.ts';
 import { useAgentPersistence } from './studio/useAgentPersistence.ts';
 import { CodeEditorPane, type EditorJumpTarget } from './studio/CodeEditorPane.tsx';
 import { LivePreviewPane, type EngineTelemetryState } from './studio/LivePreviewPane.tsx';
@@ -35,6 +40,7 @@ import {
 } from './studio/StudioTerminalPane.tsx';
 
 type WorkbenchLayout = 'split' | 'code' | 'preview';
+type CodeAgentMode = 'auto' | 'build' | 'edit' | 'debug';
 
 const CODE_SUGGESTIONS = [
   'Build a crisp neon Pong game with AI paddle, sound & score',
@@ -81,8 +87,10 @@ export function CodeStudioPanel({
   onCaptureCover,
   onNotify,
 }: CodeStudioPanelProps) {
+  const { preferences } = useTheme();
   const [agentOpen, setAgentOpen] = useState(canUseAi);
-  const [agentWidth, setAgentWidth] = useState(296);
+  const [agentWidth, setAgentWidth] = useState(308);
+  const [agentMode, setAgentMode] = useState<CodeAgentMode>('auto');
   const [layout, setLayout] = useState<WorkbenchLayout>('split');
   const [editorRatio, setEditorRatio] = useState(50);
   const [terminalOpen, setTerminalOpen] = useState(true);
@@ -343,7 +351,8 @@ export function CodeStudioPanel({
             runtimeErrors: currentStructuredErrors.map((e) => e.message),
             structuredErrors: currentStructuredErrors.length > 0 ? currentStructuredErrors : undefined,
             diagnostics: currentDiags.length > 0 ? currentDiags : undefined,
-            mode: opts?.mode || 'auto',
+            mode: opts?.mode || agentMode,
+            model: preferences.aiModel !== 'auto' ? preferences.aiModel : undefined,
             history: historyPayload,
             postContext:
               title.trim() || postBody?.trim()
@@ -459,6 +468,7 @@ export function CodeStudioPanel({
     },
     [
       activeFile,
+      agentMode,
       aiGenerating,
       aiPrompt,
       autoFixEnabled,
@@ -467,6 +477,7 @@ export function CodeStudioPanel({
       onChangeFiles,
       onSuggestTitle,
       postBody,
+      preferences.aiModel,
       productType,
       pushUndoSnapshot,
       title,
@@ -1009,13 +1020,21 @@ export function CodeStudioPanel({
                 )}
               </>
             }
+            secondarySelect={{
+              ariaLabel: 'Code agent mode',
+              value: agentMode,
+              options: CODE_MODE_OPTIONS,
+              onChange: (next) => setAgentMode(next as CodeAgentMode),
+              menuMinWidth: 232,
+            }}
+            quickCommands={CODE_QUICK_COMMANDS}
             footerTop={
               totalFixableErrors > 0 ? (
                 <button
                   type="button"
                   disabled={aiGenerating}
                   onClick={handleFixAllErrors}
-                  className="flex w-full cursor-pointer items-center justify-between rounded-[6px] px-2.5 py-1.5 text-[11px] font-medium transition-opacity hover:opacity-85 disabled:opacity-50"
+                  className="flex w-full cursor-pointer items-center justify-between px-2.5 py-1.5 text-[11px] font-medium transition-opacity hover:opacity-85 disabled:opacity-50"
                   style={{
                     backgroundColor: 'var(--tint-rose-bg)',
                     color: 'var(--tint-rose-fg)',

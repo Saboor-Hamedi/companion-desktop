@@ -51,10 +51,20 @@ export function compressConversationHistory(
 }
 
 /**
- * Selects the optimal model for a task. If `DEEPSEEK_FAST_MODEL` is set in `.env`,
- * lightweight `chat` turns route there automatically to save latency and cost.
+ * Selects the optimal model for a task. When the user explicitly picks a
+ * validated DeepSeek model in the Studio composer, honor it directly.
+ * Otherwise, if `DEEPSEEK_FAST_MODEL` is set in `.env`, lightweight `chat`
+ * turns route there automatically to save latency and cost.
  */
-export function resolveAgentModelName(defaultModel: string, kind: 'chat' | 'edit' | 'debug' | 'build' | 'write'): string {
+export function resolveAgentModelName(
+  defaultModel: string,
+  kind: 'chat' | 'edit' | 'debug' | 'build' | 'write',
+  requestedModel?: string
+): string {
+  const explicit = (requestedModel || '').trim();
+  if (explicit && explicit !== 'auto') {
+    return explicit;
+  }
   if (kind === 'chat') {
     const fastModel = (process.env.DEEPSEEK_FAST_MODEL || '').trim();
     if (fastModel) return fastModel;
