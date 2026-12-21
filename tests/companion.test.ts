@@ -15,6 +15,7 @@ import {
   summarizeStudioArchitecture,
   validateStudioProject,
 } from '../src/utils/studioTools.ts';
+import { CodeStreamParser } from '../server/services/codeStreamParser.ts';
 import { compileProjectToHtml, extractProjectFromHtml } from '../src/utils/codeCompiler.ts';
 import { canManagePosts, isAdmin, isManager, normalizeRole } from '../src/utils/roles.ts';
 import { hasPermission } from '../server/services/rbac.ts';
@@ -544,5 +545,59 @@ describe('Code Studio 5-Tool Engine & HTML/CSS/JS Compiler', () => {
       'board'
     );
     assert.equal(hits.length, 2);
+  });
+
+  it('parses single-pass streaming <title>, <plan>, <file>, <edit>, and <summary> blocks cleanly', () => {
+    let title = '';
+    let plan = '';
+    let summary = '';
+    const files: Record<string, string> = {};
+    const edits: Array<{ file: string; search: string; replace: string }> = [];
+
+    const parser = new CodeStreamParser({
+      onTitle: (t) => (title = t),
+      onPlanDelta: (d) => (plan += d),
+      onSummaryDelta: (d) => (summary += d),
+      onFileComplete: (f, c) => (files[f] = c),
+      onEditComplete: (e) => edits.push(e),
+    });
+
+    const payload =
+      '<title>Neon Racer</title><plan>Build canvas track</plan>' +
+      '<file name="html">\n<canvas id="c"></canvas>\n</file>' +
+      '<edit file="js"><search>speed = 1;</search><replace>speed = 3;</replace></edit>' +
+      '<summary>Built **Neon Racer**.</summary>';
+
+    // Feed in small irregular chunks to simulate real SSE streaming
+    for (let i = 0; i < payload.length; i += 7) {
+      parser.push(payload.slice(i, i + 7));
+    }
+    parser.finish();
+
+    assert.equal(title, 'Neon Racer');
+    assert.equal(plan, 'Build canvas track');
+    assert.equal(files.html, '<canvas id="c"></canvas>');
+    assert.equal(edits.length, 1);
+    assert.equal(edits[0].replace, 'speed = 3;');
+    assert.equal(summary, 'Built **Neon Racer**.');
+
+    // Also verify filename aliases (index.html, styles.css, script.js) and fenced ``` blocks
+    // fed 1 CHARACTER AT A TIME (stress-tests split ```html and <file> token boundaries!)
+    const files2: Record<string, string> = {};
+    const parser2 = new CodeStreamParser({
+      onFileComplete: (f, c) => (files2[f] = c),
+    });
+    const sample2 =
+      'Here is your game:\n\n' +
+      '```html\n<div id="app"></div>\n```\n' +
+      '```css\nbody { margin: 0; }\n```\n' +
+      '```javascript\nconsole.log("ok");\n```';
+    for (let i = 0; i < sample2.length; i++) {
+      parser2.push(sample2[i]);
+    }
+    parser2.finish();
+    assert.equal(files2.html, '<div id="app"></div>');
+    assert.equal(files2.css, 'body { margin: 0; }');
+    assert.equal(files2.js, 'console.log("ok");');
   });
 });

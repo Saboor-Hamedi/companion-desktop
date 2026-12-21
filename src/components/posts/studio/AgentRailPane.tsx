@@ -6,7 +6,7 @@
  * and an auto-growing composer that avoids premature scrollbars.
  * Modularization rule: keep every source file strictly <= 700 lines.
  */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowUp,
@@ -16,6 +16,7 @@ import {
   Loader2,
   PanelRightClose,
   RotateCcw,
+  Square,
 } from 'lucide-react';
 import { AgentMarkdown } from './AgentMarkdown.tsx';
 
@@ -26,6 +27,7 @@ export interface AgentRailMessage {
   reasoning?: string;
   tools?: string[];
   badge?: string;
+  usage?: { inputTokens: number; outputTokens: number; totalTokens: number };
   error?: boolean;
   canRevert?: boolean;
 }
@@ -44,6 +46,7 @@ export interface AgentRailPaneProps {
   footerTop?: React.ReactNode;
   onChangePrompt: (next: string) => void;
   onSend: (overridePrompt?: string) => void;
+  onStop?: () => void;
   onRevert: () => void;
   onCollapse: () => void;
 }
@@ -116,6 +119,7 @@ export function AgentRailPane({
   footerTop,
   onChangePrompt,
   onSend,
+  onStop,
   onRevert,
   onCollapse,
 }: AgentRailPaneProps) {
@@ -127,14 +131,21 @@ export function AgentRailPane({
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages, stepLabel, generating]);
 
-  /** Auto-grows the composer smoothly up to 140px without premature scrollbars. */
-  useEffect(() => {
+  /** Smoothly syncs composer height before paint without resetting on every keystroke. */
+  useLayoutEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
-    el.style.height = 'auto';
-    const nextHeight = Math.min(el.scrollHeight, 140);
-    el.style.height = `${Math.max(nextHeight, 26)}px`;
-    el.style.overflowY = el.scrollHeight > 140 ? 'auto' : 'hidden';
+    const minHeight = 36;
+    const maxHeight = 132;
+    if (!prompt) {
+      el.style.height = `${minHeight}px`;
+      el.style.overflowY = 'hidden';
+      return;
+    }
+    el.style.height = `${minHeight}px`;
+    const nextHeight = Math.min(Math.max(el.scrollHeight, minHeight), maxHeight);
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > maxHeight ? 'auto' : 'hidden';
   }, [prompt]);
 
   return (
@@ -238,7 +249,7 @@ export function AgentRailPane({
                     </div>
                   ) : (
                     <div className="space-y-1.5 px-0.5 text-xs leading-relaxed">
-                      {/* Agent Prefix + Status Badge */}
+                      {/* Agent Prefix + Status Badge + Token Usage */}
                       <div className="flex items-center gap-1.5">
                         <span
                           className="text-[10.5px] font-semibold tracking-tight"
@@ -260,6 +271,17 @@ export function AgentRailPane({
                             }}
                           >
                             {badgeLabel}
+                          </span>
+                        )}
+                        {msg.usage && msg.usage.totalTokens > 0 && (
+                          <span
+                            className="ml-auto font-mono text-[9.5px]"
+                            style={{ color: 'var(--text-tertiary)' }}
+                            title={`Input: ${msg.usage.inputTokens.toLocaleString()} · Output: ${msg.usage.outputTokens.toLocaleString()} tokens`}
+                          >
+                            {msg.usage.totalTokens >= 1000
+                              ? `${(msg.usage.totalTokens / 1000).toFixed(1)}k tok`
+                              : `${msg.usage.totalTokens} tok`}
                           </span>
                         )}
                       </div>
@@ -396,27 +418,43 @@ export function AgentRailPane({
               }
             }}
             placeholder={placeholder}
-            className="flex-1 resize-none border-0 bg-transparent py-0.5 text-xs leading-relaxed outline-none"
-            style={{ color: 'var(--text-primary)', height: '26px', overflowY: 'hidden' }}
+            className="flex-1 resize-none border-0 bg-transparent py-1 text-xs leading-[18px] outline-none"
+            style={{ color: 'var(--text-primary)', minHeight: '36px', maxHeight: '132px' }}
           />
-          <button
-            type="button"
-            disabled={generating || !prompt.trim()}
-            onClick={() => onSend()}
-            aria-label="Send to agent"
-            title="Send (Enter)"
-            className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[5px] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
-            style={{
-              backgroundColor: 'var(--accent-ink)',
-              color: 'var(--text-inverse)',
-            }}
-          >
-            {generating ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
-            ) : (
-              <ArrowUp className="h-3 w-3" />
-            )}
-          </button>
+          {generating && onStop ? (
+            <button
+              type="button"
+              onClick={onStop}
+              aria-label="Stop generation"
+              title="Stop generating"
+              className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[5px] transition-opacity hover:opacity-90"
+              style={{
+                backgroundColor: 'var(--status-error)',
+                color: '#ffffff',
+              }}
+            >
+              <Square className="h-2.5 w-2.5 fill-current" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={generating || !prompt.trim()}
+              onClick={() => onSend()}
+              aria-label="Send to agent"
+              title="Send (Enter)"
+              className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[5px] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
+              style={{
+                backgroundColor: 'var(--accent-ink)',
+                color: 'var(--text-inverse)',
+              }}
+            >
+              {generating ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <ArrowUp className="h-3 w-3" />
+              )}
+            </button>
+          )}
         </div>
       </div>
     </aside>

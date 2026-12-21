@@ -13,6 +13,7 @@ import {
   planRetrieval,
   runAiTutorChat,
   streamCodeStudioAgent,
+  streamWriteAgent,
   type CodeAgentRequest,
   type RagPostContext,
 } from '../services/ai.ts';
@@ -144,6 +145,73 @@ aiRouter.post('/generate', requireAuth, requirePermission('ai:generate'), aiRate
   }
 });
 
+aiRouter.post(
+  '/generate/stream',
+  requireAuth,
+  requirePermission('ai:generate'),
+  aiRateLimit,
+  async (req, res) => {
+    const prompt = String(req.body?.prompt || '').trim();
+    if (!prompt) {
+      res.status(400).json({ error: 'Prompt cannot be empty.' });
+      return;
+    }
+
+    const tone = String(req.body?.tone || 'Professional').trim();
+    const currentTitle =
+      typeof req.body?.currentTitle === 'string' ? req.body.currentTitle : undefined;
+    const currentContent =
+      typeof req.body?.currentContent === 'string' ? req.body.currentContent : undefined;
+    const codeSummary =
+      typeof req.body?.codeSummary === 'string' ? req.body.codeSummary : undefined;
+    const history = Array.isArray(req.body?.history)
+      ? req.body.history
+          .filter(
+            (m: unknown): m is { role: 'user' | 'assistant'; content: string } =>
+              Boolean(m) &&
+              typeof m === 'object' &&
+              ((m as { role?: string }).role === 'user' ||
+                (m as { role?: string }).role === 'assistant') &&
+              typeof (m as { content?: unknown }).content === 'string'
+          )
+          .slice(-6)
+      : undefined;
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const writeEvent = (event: unknown) => {
+      if (res.writableEnded) return;
+      res.write(`data: ${JSON.stringify(event)}\n\n`);
+    };
+
+    const abortController = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) abortController.abort();
+    });
+
+    try {
+      await streamWriteAgent(
+        { prompt, tone, currentTitle, currentContent, codeSummary, history },
+        writeEvent,
+        abortController.signal
+      );
+    } catch (err) {
+      if (abortController.signal.aborted) return;
+      console.error('POST /api/ai/generate/stream error:', err);
+      writeEvent({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to stream writing draft.',
+      });
+    } finally {
+      if (!res.writableEnded) res.end();
+    }
+  }
+);
+
 /** Parses and validates the request body shared by sync and streaming Code Studio routes. */
 function parseCodeAgentBody(body: Record<string, unknown> | undefined): CodeAgentRequest | null {
   const prompt = String(body?.prompt || '').trim();
@@ -229,9 +297,15 @@ aiRouter.post(
       res.write(`data: ${JSON.stringify(event)}\n\n`);
     };
 
+    const abortController = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) abortController.abort();
+    });
+
     try {
-      await streamCodeStudioAgent(parsed, writeEvent);
+      await streamCodeStudioAgent(parsed, writeEvent, abortController.signal);
     } catch (err) {
+      if (abortController.signal.aborted) return;
       console.error('POST /api/ai/generate-code/stream error:', err);
       writeEvent({
         type: 'error',

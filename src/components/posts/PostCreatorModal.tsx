@@ -17,28 +17,27 @@ import { useAuth } from '../../context/AuthContext.tsx';
 import { api } from '../../services/api.ts';
 import type {
   Post,
-  PostInput,
   PostStatus,
   PostTone,
   ProductAssetSummary,
-  ProductMetadata,
   ProductType,
   StudioProjectFiles,
 } from '../../types/index.ts';
 import {
-  compileProjectToHtml,
   DEFAULT_FREE_PREVIEW_SECONDS,
   EMPTY_STUDIO_FILES,
   extractProjectFromHtml,
   hasStudioCode,
 } from '../../utils/codeCompiler.ts';
-import { buildStudioZipPayload } from '../../utils/zipBuilder.ts';
+import { summarizeStudioArchitecture } from '../../utils/studioTools.ts';
 import { isAdmin } from '../../utils/roles.ts';
 import { CodeStudioPanel } from './CodeStudioPanel.tsx';
 import {
   ComposerWriteTab,
   type PendingUploadFile,
 } from './composer/ComposerWriteTab.tsx';
+import { PublishModal } from './composer/PublishModal.tsx';
+import { publishStudioProduct } from './composer/publishProduct.ts';
 
 type StudioTab = 'write' | 'code';
 
@@ -117,7 +116,7 @@ export function PostCreatorModal({
 
   const [showAiDrawer, setShowAiDrawer] = useState(false);
   const [aiPrompt, setAiPrompt] = useState('');
-  const [generating, setGenerating] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -129,6 +128,7 @@ export function PostCreatorModal({
     if (!open) return;
     setError('');
     setShowAiDrawer(false);
+    setPublishOpen(false);
 
     if (initialPost) {
       setTitle(initialPost.title);
@@ -270,6 +270,9 @@ export function PostCreatorModal({
   if (!open) return null;
 
   const hasCode = hasStudioCode(studioFiles);
+  const hasWriting = Boolean(content.trim());
+  const bundleLabel =
+    hasWriting && hasCode ? 'Post + Game' : hasCode ? 'Game' : hasWriting ? 'Post' : '';
 
   /** Reads a local cover image file (<= 2.5 MB) as a data URL. */
   const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -349,163 +352,65 @@ export function PostCreatorModal({
     }
   };
 
-  /** Generates, updates, or clears the post draft with full cross-tab context. */
-  const handleAiGenerate = async (
-    overridePrompt?: string
-  ): Promise<{ title: string; content: string; tools?: string[] } | null> => {
-    const promptText = (overridePrompt ?? aiPrompt).trim();
-    if (!promptText) {
-      setError('Describe a topic or brief for the Agent first.');
-      return null;
-    }
-    setGenerating(true);
-    setError('');
-    try {
-      const draft = await api.aiGenerateDraft({
-        prompt: promptText,
-        tone,
-        currentTitle: title.trim() || undefined,
-        currentContent: content.trim() || undefined,
-        codeSummary: hasCode
-          ? `HTML (${studioFiles.html.length} chars), CSS (${studioFiles.css.length} chars), JS (${studioFiles.js.length} chars):\n${studioFiles.js.slice(0, 1200)}`
-          : undefined,
-      });
-      setTitle(draft.title);
-      setContent(draft.content);
-      if (draft.category) setCategory(draft.category);
-      notify('Draft updated', 'Review your post before publishing.', 'success');
-      return { title: draft.title, content: draft.content, tools: draft.tools };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to generate AI draft.';
-      setError(message);
-      throw err;
-    } finally {
-      setGenerating(false);
-    }
-  };
-
   /** Validates fields, compiles Code Studio files, and saves/publishes the product. */
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!title.trim()) {
-      selectTab('write');
+      setPublishOpen(true);
       setError('Please enter a title before publishing.');
       return;
     }
-    const effectiveContent =
-      content.trim() ||
-      (hasCode ? `Interactive ${productType} built in Companion Code Studio.` : '');
-    if (!effectiveContent) {
-      selectTab('write');
-      setError('Please write a description or post body before publishing.');
+    if (!hasWriting && !hasCode) {
+      setPublishOpen(true);
+      setError('Add writing or build a game in Code Studio before publishing.');
       return;
     }
-
-    const parsedPrice = isPaid ? Math.max(0.5, parseFloat(price) || 0) : 0;
-    const compiledHtml = hasCode ? compileProjectToHtml(studioFiles, { title: title.trim() }) : '';
 
     setSubmitting(true);
     setError('');
     try {
-      const metadata: ProductMetadata = {};
-      if (gameUrl.trim()) metadata.gameUrl = gameUrl.trim();
-      if (genre.trim()) metadata.genre = genre.trim();
-      if (galleryImages.length > 0) metadata.galleryImages = galleryImages.slice(0, 4);
-      if (hasCode || existingAssets.some((a) => a.assetKind === 'interactive_html')) {
-        metadata.hasInteractive = true;
-        metadata.freePreviewSeconds = freePreviewSeconds;
-      }
-      if (hasCode) {
-        metadata.studioFiles = {
-          html: studioFiles.html,
-          css: studioFiles.css,
-          js: studioFiles.js,
-        };
-      }
-
-      const payload: PostInput = {
-        title: title.trim(),
-        content: effectiveContent,
-        prompt: aiPrompt.trim() || undefined,
+      const savedPost = await publishStudioProduct({
+        initialPost,
+        title,
+        content,
+        aiPrompt,
         tone,
         category,
         thumbnailStyle,
-        coverImage: coverImage.trim() || undefined,
-        youtubeUrl: youtubeUrl.trim() || undefined,
+        coverImage,
+        galleryImages,
+        youtubeUrl,
         status,
-        price: parsedPrice,
+        isPaid,
+        price,
+        freePreviewSeconds,
         isFeatured,
         productType,
-        preview: preview.trim() || undefined,
-        metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
-      };
-
-      const res = initialPost
-        ? await api.updatePost(initialPost.id, payload)
-        : await api.createPost(payload);
-
-      if (interactiveDirty && compiledHtml.trim()) {
-        if (initialPost && loadedInteractiveAssetId) {
-          await api.deletePostAsset(initialPost.id, loadedInteractiveAssetId).catch(() => {});
-        }
-        await api.createPostAsset(res.post.id, {
-          assetKind: 'interactive_html',
-          label: interactiveLabel.trim() || `${res.post.title} (Playable HTML)`,
-          inlineHtml: compiledHtml.trim(),
-          mimeType: 'text/html; charset=utf-8',
-          isPrimary: true,
-        });
-
-        // Also package the source files + compiled play.html into a downloadable ZIP
-        if (initialPost) {
-          const oldStudioZip = existingAssets.find(
-            (a) =>
-              a.assetKind === 'download_zip' &&
-              a.label.includes('(Source + Playable ZIP)')
-          );
-          if (oldStudioZip) {
-            await api.deletePostAsset(initialPost.id, oldStudioZip.id).catch(() => {});
-          }
-        }
-        const zipPayload = buildStudioZipPayload(studioFiles, compiledHtml.trim(), res.post.title);
-        await api
-          .createPostAsset(res.post.id, {
-            assetKind: 'download_zip',
-            label: zipPayload.label,
-            fileBase64: zipPayload.base64,
-            fileName: zipPayload.fileName,
-            mimeType: 'application/zip',
-          })
-          .catch(() => {
-            // Non-fatal if storage bucket rejects zip upload; standalone HTML remains downloadable
-          });
-      }
-
-      if (pendingFile) {
-        const kind = pendingFile.mimeType.startsWith('audio/')
-          ? 'audio'
-          : pendingFile.mimeType.startsWith('image/')
-          ? 'image'
-          : 'download_zip';
-        await api.createPostAsset(res.post.id, {
-          assetKind: kind,
-          label: pendingFile.fileName,
-          fileBase64: pendingFile.base64,
-          fileName: pendingFile.fileName,
-          mimeType: pendingFile.mimeType,
-        });
-      }
+        preview,
+        gameUrl,
+        genre,
+        hasCode,
+        studioFiles,
+        interactiveDirty,
+        interactiveLabel,
+        loadedInteractiveAssetId,
+        existingAssets,
+        pendingFile,
+      });
 
       notify(
         initialPost
           ? 'Product updated'
-          : productType === 'article'
-          ? 'Article published'
-          : 'Product published',
-        `"${res.post.title}" has been saved.`,
+          : hasWriting && hasCode
+          ? 'Post & Game published'
+          : hasCode
+          ? 'Game published'
+          : 'Article published',
+        `"${savedPost.title}" has been saved.`,
         'success'
       );
-      onSaved(res.post);
+      setPublishOpen(false);
+      onSaved(savedPost);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save post.');
@@ -520,7 +425,7 @@ export function PostCreatorModal({
     icon: React.ComponentType<{ className?: string }>;
     badge?: boolean;
   }> = [
-    { id: 'write', label: 'Write', icon: PenLine },
+    { id: 'write', label: 'Write', icon: PenLine, badge: hasWriting },
     { id: 'code', label: 'Code Studio', icon: Code2, badge: hasCode },
   ];
 
@@ -589,11 +494,32 @@ export function PostCreatorModal({
           })}
         </nav>
 
-        {/* Right: Calm Monochrome Ink Publish / Save */}
-        <div className="flex items-center justify-end">
+        {/* Right: Bundle readiness pill + Unified Publish / Save */}
+        <div className="flex items-center justify-end gap-1.5">
+          {bundleLabel && (
+            <button
+              type="button"
+              onClick={() => {
+                setError('');
+                setPublishOpen(true);
+              }}
+              title="Review publish details"
+              className="hidden h-6 cursor-pointer items-center rounded-[5px] border px-2 text-[10.5px] font-medium transition-colors hover:bg-[var(--bg-muted)] sm:inline-flex"
+              style={{
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              {bundleLabel}
+              {isPaid ? ` · $${(parseFloat(price) || 0).toFixed(2)}` : ''}
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => void handleSubmit()}
+            onClick={() => {
+              setError('');
+              setPublishOpen(true);
+            }}
             disabled={submitting}
             className="inline-flex h-6 cursor-pointer items-center rounded-[5px] px-2.5 text-[11px] font-semibold transition-opacity hover:opacity-90 disabled:opacity-50"
             style={{
@@ -655,7 +581,21 @@ export function PostCreatorModal({
           canUseAi={canUseAi}
           showAiDrawer={showAiDrawer}
           aiPrompt={aiPrompt}
-          generating={generating}
+          codeSummary={
+            hasCode
+              ? [
+                  summarizeStudioArchitecture(studioFiles),
+                  studioFiles.html.trim()
+                    ? `--- index.html ---\n${studioFiles.html.trim().slice(0, 900)}`
+                    : '',
+                  studioFiles.js.trim()
+                    ? `--- script.js ---\n${studioFiles.js.trim().slice(0, 2200)}`
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join('\n\n')
+              : undefined
+          }
           onChangeProductType={setProductType}
           onChangeTitle={setTitle}
           onChangeContent={setContent}
@@ -683,7 +623,6 @@ export function PostCreatorModal({
           onChangeIsFeatured={setIsFeatured}
           onToggleAiDrawer={() => setShowAiDrawer((v) => !v)}
           onChangeAiPrompt={setAiPrompt}
-          onAiGenerate={(override) => handleAiGenerate(override)}
         />
       </div>
 
@@ -702,6 +641,45 @@ export function PostCreatorModal({
           onNotify={notify}
         />
       </div>
+
+      <PublishModal
+        open={publishOpen}
+        isEditing={Boolean(initialPost)}
+        submitting={submitting}
+        error={error}
+        hasWriting={hasWriting}
+        hasCode={hasCode}
+        title={title}
+        content={content}
+        productType={productType}
+        category={category}
+        status={status}
+        genre={genre}
+        coverImage={coverImage}
+        thumbnailStyle={thumbnailStyle}
+        isPaid={isPaid}
+        price={price}
+        freePreviewSeconds={freePreviewSeconds}
+        preview={preview}
+        isFeatured={isFeatured}
+        onClose={() => setPublishOpen(false)}
+        onPublish={() => void handleSubmit()}
+        onJumpToTab={selectTab}
+        onChangeTitle={setTitle}
+        onChangeContent={setContent}
+        onChangeProductType={setProductType}
+        onChangeCategory={setCategory}
+        onChangeStatus={setStatus}
+        onChangeGenre={setGenre}
+        onChangeCoverImage={setCoverImage}
+        onCoverFileChange={handleImageFileChange}
+        onChangeThumbnailStyle={setThumbnailStyle}
+        onChangeIsPaid={setIsPaid}
+        onChangePrice={setPrice}
+        onChangeFreePreviewSeconds={setFreePreviewSeconds}
+        onChangePreview={setPreview}
+        onChangeIsFeatured={setIsFeatured}
+      />
     </div>
   );
 }

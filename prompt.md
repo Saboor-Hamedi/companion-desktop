@@ -1,21 +1,21 @@
-/history","status":304,"durationMs":418}
-{"ts":"2026-12-07T05:03:55.776Z","level":"info","event":"http.request","requestId":"32b8c8ebb86f","method":"GET","path":"/post/f2a0c7b9-7abd-4f8a-a376-03ec87775131","status":200,"durationMs":1264}
-{"ts":"2026-12-07T05:03:55.807Z","level":"info","event":"http.request","requestId":"40461ef6c178","method":"GET","path":"/post/f2a0c7b9-7abd-4f8a-a376-03ec87775131/assets","status":200,"durationMs":1284}
-{"ts":"2026-12-07T05:04:01.301Z","level":"info","event":"http.request","requestId":"30236340d0c6","method":"POST","path":"/paypal/create-order","status":200,"durationMs":2917}
-{"ts":"2026-12-07T05:04:06.386Z","level":"info","event":"http.request","requestId":"55bbdae54528","method":"GET","path":"/paypal/order-status/f2a0c7b9-7abd-4f8a-a376-03ec87775131","status":304,"durationMs":1050}
-{"ts":"2026-12-07T05:04:10.442Z","level":"info","event":"http.request","requestId":"48106a377586","method":"GET","path":"/paypal/order-status/f2a0c7b9-7abd-4f8a-a376-03ec87775131","status":304,"durationMs":1114}
-{"ts":"2026-12-07T05:04:14.218Z","level":"info","event":"http.request","requestId":"5b0d9b25a9c8","method":"GET","path":"/paypal/order-status/f2a0c7b9-7abd-4f8a-a376-03ec87775131","status":304,"durationMs":889}
-{"ts":"2026-12-07T05:04:18.151Z","level":"info","event":"http.request","requestId":"ad44ae2b2fa4","method":"GET","path":"/paypal/order-status/f2a0c7b9-7abd-4f8a-a376-03ec87775131","status":304,"durationMs":820}
-{"ts":"2026-12-07T05:04:22.040Z","level":"info","event":"http.request","requestId":"45bd28ac460a","method":"GET","path":"/paypal/order-status/f2a0c7b9-7abd-4f8a-a376-03ec87775131","status":304,"durationMs":702}
-{"ts":"2026-12-07T05:04:26.059Z","level":"info","event":"http.request","requestId":"2cbff69f6a8d","method":"GET","path":"/paypal/order-status/f2a0c7b9-7abd-4f8a-a376-03ec87775131","status":304,"durationMs":733}
-{"ts":"2026-12-07T05:04:30.235Z","level":"info","event":"http.request","requestId":"44737185a321","method":"GET","path":"/paypal/order-status/f2a0c7b9-7abd-4f8a-a376-03ec87775131","status":304,"durationMs":901}
-{"ts":"2026-12-07T05:04:34.043Z","level":"info","event":"http.request","requestId":"97f837f3c41a","method":"GET","path":"/paypal/order-status/f2a0c7b9-7abd-4f8a-a376-03ec87775131","status":304,"durationMs":703}
-{"ts":"2026-12-07T05:04:38.013Z","level":"info","event":"http.request","requestId":"9e00fe5a3995","method":"GET","path":"/paypal/order-status/f2a0c7b9-7abd-4f8a-a376-03ec87775131","status":304,"durationMs":686}
-{"ts":"2026-12-07T05:04:42.066Z","level":"info","event":"http.request","requestId":"567ce3e2140e","method":"GET","path":"/paypal/order-status/f2a0c7b9-7abd-4f8a-a376-03ec87775131","status":304,"durationMs":740}
-{"ts":"2026-12-07T05:04:46.071Z","level":"info","event":"http.request","requestId":"43c444c0df8f","method":"GET","path":"/paypal/order-status/f2a0c7b9-7abd-4f8a-a376-03ec87775131","status":304,"durationMs":731}
-{"ts":"2026-12-07T05:04:49.994Z","level":"info","event":"http.request","requestId":"c05bb9b3c087","method":"GET","path":"/paypal/order-status/f2a0c7b9-7abd-4f8a-a376-03ec87775131","status":304,"durationMs":666}
-{"ts":"2026-12-07T05:04:54.008Z","level":"info","event":"http.request","requestId":"d280e926b345","method":"GET","path":"/paypal/order-status/f2a0c7b9-7abd-4f8a-a376-03ec87775131","status":200,"durationMs":678}
-{"ts":"2026-12-07T05:04:54.112Z","level":"info","event":"http.request","requestId":"31ee89879e6b","method":"POST","path":"/paypal/capture-order","status":200,"durationMs":2328}
-{"ts":"2026-12-07T05:04:54.838Z","level":"info","event":"http.request","requestId":"c97d06551cdb","method":"GET","path":"/post/f2a0c7b9-7abd-4f8a-a376-03ec87775131","status":200,"durationMs":822}
-{"ts":"2026-12-07T05:04:55.122Z","level":"info","event":"http.request","requestId":"a15dfa792bf6","method":"GET","path":"/post/f2a0c7b9-7abd-4f8a-a376-03ec87775131/assets","status":200,"durationMs":1088}
-{"ts":"2026-12-07T05:04:55.564Z","level":"info","event":"http.request","requestId":"d38327c74f37","method":"GET","path":"/post/f2a0c7b9-7abd-4f8a-a376-03ec87775131","status":304,"durationMs":721}
+{"ts":"2026-12-10T01:24:18.889Z","level":"info","event":"http.request","requestId":"0bc43ae75562","method":"GET","path":"/api/system/status","status":200,"durationMs":1}
+{"ts":"2026-12-10T01:24:18.893Z","level":"info","event":"http.request","requestId":"77a31b7892d2","method":"GET","path":"/api/system/status","status":200,"durationMs":1}
+{"ts":"2026-12-10T01:24:18.894Z","level":"info","event":"http.request","requestId":"3a86a04ad6d1","method":"GET","path":"/api/system/status","status":200,"durationMs":1}
+[companion] API server came up during startup check; embedded server not started.
+Companion server already running on http://localhost:3000 — reusing it (no restart needed).
+{"ts":"2026-12-10T01:24:29.760Z","level":"info","event":"http.request","requestId":"8de59e663758","method":"GET","path":"/api/system/status","status":304,"durationMs":3}
+{"ts":"2026-12-10T01:24:30.768Z","level":"info","event":"http.request","requestId":"ff084f08095a","method":"GET","path":"/history","status":304,"durationMs":1049}
+{"ts":"2026-12-10T01:24:31.060Z","level":"info","event":"http.request","requestId":"dc0aaebd5684","method":"GET","path":"/profile","status":200,"durationMs":1297}
+{"ts":"2026-12-10T01:24:31.793Z","level":"info","event":"http.request","requestId":"cfad2a826c29","method":"GET","path":"/history","status":304,"durationMs":672}
+{"ts":"2026-12-10T01:24:31.915Z","level":"info","event":"http.request","requestId":"5e89675b9376","method":"GET","path":"/me/library","status":304,"durationMs":2170}
+First we get this
+second, i just say 'Hello' it took time then write code which makes no sense.
+This is agent, it does not write stream code, it just write code in one go.
+it has no sense of streaming, it just write code in one go.
+it has no sense of streaming, it just write code in one go.
+i has no sense of being an agent
+we're using using vercel SDK. It must be smart enough to code properly, and undersstand the contex, and understands the code when it writes.
+
+---
+
+The agent must be able to understand the context of the code, and write code that makes sense in that context. It should not just generate code without understanding the surrounding code and its purpose. The agent should be able to analyze the existing code, identify what is needed, and generate code that fits seamlessly into the existing codebase.

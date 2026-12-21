@@ -429,6 +429,115 @@ export const api = {
     });
   },
 
+  async aiStreamDraft(
+    payload: {
+      prompt: string;
+      tone: string;
+      currentTitle?: string;
+      currentContent?: string;
+      codeSummary?: string;
+      history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+    },
+    onEvent: (event: {
+      type:
+        | 'status'
+        | 'reasoning_delta'
+        | 'text_delta'
+        | 'title_update'
+        | 'content_update'
+        | 'category_update'
+        | 'tool_done'
+        | 'done'
+        | 'error';
+      label?: string;
+      delta?: string;
+      title?: string;
+      content?: string;
+      streaming?: boolean;
+      category?: string;
+      detail?: string;
+      ok?: boolean;
+      message?: string;
+      result?: {
+        title: string;
+        content: string;
+        category?: string;
+        summary: string;
+        changed: boolean;
+        tools: string[];
+        usage?: { inputTokens: number; outputTokens: number; totalTokens: number };
+      };
+    }) => void,
+    signal?: AbortSignal
+  ): Promise<{
+    title: string;
+    content: string;
+    category?: string;
+    summary: string;
+    changed: boolean;
+    tools: string[];
+    usage?: { inputTokens: number; outputTokens: number; totalTokens: number };
+  }> {
+    const base = resolveApiBaseUrl();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (memoryToken) headers.Authorization = `Bearer ${memoryToken}`;
+
+    const res = await fetch(`${base}/api/ai/generate/stream`, {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify(payload),
+      signal,
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const body = (await res.json()) as { error?: string };
+        if (body?.error) msg = body.error;
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    if (!res.body) throw new Error('Streaming response body unavailable.');
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalResult:
+      | {
+          title: string;
+          content: string;
+          category?: string;
+          summary: string;
+          changed: boolean;
+          tools: string[];
+          usage?: { inputTokens: number; outputTokens: number; totalTokens: number };
+        }
+      | undefined;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const chunks = buffer.split('\n\n');
+      buffer = chunks.pop() || '';
+      for (const chunk of chunks) {
+        for (const line of chunk.split('\n')) {
+          if (!line.startsWith('data: ')) continue;
+          const rawJson = line.slice(6).trim();
+          if (!rawJson) continue;
+          const parsed = JSON.parse(rawJson) as Parameters<typeof onEvent>[0];
+          onEvent(parsed);
+          if (parsed.type === 'error') throw new Error(parsed.message || 'Writing stream error.');
+          if (parsed.type === 'done' && parsed.result) finalResult = parsed.result;
+        }
+      }
+    }
+    if (!finalResult) throw new Error('Writing agent stream ended before completion.');
+    return finalResult;
+  },
+
   aiGenerateCode(payload: {
     prompt: string;
     productType?: ProductType;
@@ -479,6 +588,7 @@ export const api = {
       content?: string;
       detail?: string;
       ok?: boolean;
+      streaming?: boolean;
       message?: string;
       result?: {
         html: string;
@@ -488,6 +598,7 @@ export const api = {
         title?: string;
         changed: boolean;
         toolLog: Array<{ tool: string; file: string; ok: boolean; detail: string }>;
+        usage?: { inputTokens: number; outputTokens: number; totalTokens: number };
       };
     }) => void,
     signal?: AbortSignal
@@ -499,6 +610,7 @@ export const api = {
     title?: string;
     changed: boolean;
     toolLog: Array<{ tool: string; file: string; ok: boolean; detail: string }>;
+    usage?: { inputTokens: number; outputTokens: number; totalTokens: number };
   }> {
     const base = resolveApiBaseUrl();
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };

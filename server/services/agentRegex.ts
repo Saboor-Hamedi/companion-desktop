@@ -1,0 +1,102 @@
+/**
+ * @file server/services/agentRegex.ts
+ * Centralized regular expressions for the Companion AI agents (Code Studio
+ * Gaming Agent, Writing Agent, and their streaming XML/Markdown parsers).
+ * Keeping all patterns in one audited module keeps agent services clean,
+ * easy to maintain, and free of duplicated inline regexes.
+ * Modularization rule: keep every source file strictly <= 700 lines.
+ */
+
+// ---------------------------------------------------------------------------
+// Model capability detection
+// ---------------------------------------------------------------------------
+
+/** Matches reasoning/thinking models whose `max_tokens` covers both thoughts and final output. */
+export const REASONING_MODEL_RE = /reasoner|flash|v4|r1|thinking/i;
+
+// ---------------------------------------------------------------------------
+// Lightweight intent & deterministic command detection
+// ---------------------------------------------------------------------------
+
+/** Pure greetings / acknowledgements that never need file edits or full-project builds. */
+export const GREETING_ONLY_RE =
+  /^(hi|hello|hey|yo|sup|salam|assalamualaikum|halo|thanks|thank you|thx|ok|okay|cool|nice|great|awesome|good morning|good afternoon|good evening)[!.\s]*$/i;
+
+/** Explicit user request to discard existing Code Studio files and build fresh from scratch. */
+export const REBUILD_FROM_SCRATCH_RE =
+  /\b(start over|from scratch|new game|new app|new project|rebuild from scratch|completely replace|rewrite everything|build a new)\b/i;
+
+/** Explicit user request to discard existing Write draft and write a fresh post from scratch. */
+export const REWRITE_DRAFT_FROM_SCRATCH_RE =
+  /\b(from scratch|start over|new post|new article|rewrite all|rewrite the whole|completely rewrite)\b/i;
+
+/** Fast 0-token deterministic command to wipe the Write editor title & body. */
+export const CLEAR_DRAFT_COMMAND_RE =
+  /^\s*(clear|reset|empty|wipe)(\s+(the\s+)?(post|draft|editor|all|everything))?\s*$/i;
+
+/** Detects when a Code Studio prompt references the linked Write post/notes/material. */
+export const REFERENCES_POST_RE =
+  /\b(post|article|notes?|material|content|draft|write tab|written|text|lesson|essay|blog|topic|story|artikel|catatan|materi|tulisan|مقال|محتوى|ملاحظات|درس)\b/i;
+
+/** Detects when a Code Studio prompt specifically mentions CSS / styling / colors / layout. */
+export const MENTIONS_CSS_RE =
+  /\b(css|styles?\.css|color|colour|theme|dark mode|light mode|font|padding|margin|border|gradient|shadow|background|layout|responsive|css)\b/i;
+
+/** Detects when a Code Studio prompt specifically mentions HTML / markup / DOM elements. */
+export const MENTIONS_HTML_RE =
+  /\b(html|index\.html|button|modal|header|footer|menu|overlay|hud|markup|label|heading|title|text|dom)\b/i;
+
+/** Detects when a Code Studio prompt specifically mentions JS / gameplay / logic / controls. */
+export const MENTIONS_JS_RE =
+  /\b(js|script\.js|javascript|logic|physics|speed|score|level|enemy|enemies|collision|control|keyboard|touch|sound|audio|bug|error|fix|win|lose|restart|timer|spawn|ai|paddle|ball|player|game)\b/i;
+
+// ---------------------------------------------------------------------------
+// HTML / Markdown output hygiene
+// ---------------------------------------------------------------------------
+
+/** Strips redundant `<link href="styles.css">` tags that 404 inside Blob previews. */
+export const INJECTED_STYLE_LINK_RE =
+  /<link[^>]+href\s*=\s*["'](?:\.\/)?styles?\.css["'][^>]*>\s*/gi;
+
+/** Strips redundant `<script src="script.js">` tags that 404 inside Blob previews. */
+export const INJECTED_SCRIPT_SRC_RE =
+  /<script[^>]+src\s*=\s*["'](?:\.\/)?(?:script|main)\.js["'][^>]*>\s*<\/script>\s*/gi;
+
+/** Detects an embedded `<style>` block when a model emits a single-file HTML document. */
+export const EMBEDDED_STYLE_TAG_RE = /<style[\s>]/i;
+
+/** Detects an embedded `<script>` block when a model emits a single-file HTML document. */
+export const EMBEDDED_SCRIPT_TAG_RE = /<script[\s>]/i;
+
+/** Trims wrapping single or double quotes from generated titles. */
+export const SURROUNDING_QUOTES_RE = /^["']|["']$/g;
+
+/** Unwraps accidental markdown fences if a model wraps code inside `<file>` tags. */
+export const ACCIDENTAL_FENCE_RE = /^```[a-zA-Z]*\n([\s\S]*?)\n```$/;
+
+// ---------------------------------------------------------------------------
+// Streaming XML & fenced-code parser patterns
+// ---------------------------------------------------------------------------
+
+/** Matches opening Code Studio XML tags (`<title>`, `<plan>`, `<summary>`, `<file>`, `<edit>`, `<clear>`). */
+export const CODE_OPEN_XML_RE =
+  /<(title|plan|summary|file|edit|clear)(?:\s+[^>]*?(?:name|file|path)\s*=\s*["']([^"']+)["'][^>]*|\s*?)(\/?)>/i;
+
+/** Matches opening fenced code blocks (` ```html `, ` ```css `, ` ```js `, ` ```javascript `). */
+export const CODE_OPEN_FENCE_RE = /```(html|htm|css|js|javascript)\s*\n/i;
+
+/** Matches closing fenced code blocks (`\n``` ` or ` ``` `). */
+export const CODE_CLOSE_FENCE_RE = /(?:^|\n)```(?:\s|$)/;
+
+/** Holds back a trailing backtick run so split ` ```html ` tokens are never flushed early. */
+export const TRAILING_BACKTICK_RUN_RE = /`+[^`\n]*$/;
+
+/** Matches opening Writing Agent XML tags (`<plan>`, `<title>`, `<category>`, `<content>`, `<edit>`, `<clear>`, `<summary>`). */
+export const WRITE_OPEN_XML_RE =
+  /<(plan|title|category|content|edit|clear|summary)\s*(\/?)>/i;
+
+/** Extracts `<search>...</search>` inside an `<edit>` block. */
+export const EDIT_SEARCH_TAG_RE = /<search>([\s\S]*?)<\/search>/i;
+
+/** Extracts `<replace>...</replace>` inside an `<edit>` block. */
+export const EDIT_REPLACE_TAG_RE = /<replace>([\s\S]*?)<\/replace>/i;

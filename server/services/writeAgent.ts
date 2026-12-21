@@ -1,0 +1,534 @@
+/**
+ * @file server/services/writeAgent.ts
+ * Token-efficient single-pass streaming Writing Agent powered by the Vercel AI
+ * SDK (`ai` + `@ai-sdk/openai`). Understands full post draft + Code Studio
+ * context, obeys any requested language(s) strictly (Bahasa, Arabic, English,
+ * bilingual, etc. — never forcing Persian), supports conversational Q&A,
+ * surgical `<edit>` updates, `<clear/>`, and live streaming into the Write editor.
+ * Modularization rule: keep every source file strictly <= 700 lines.
+ */
+import { createOpenAI } from '@ai-sdk/openai';
+import { streamText } from 'ai';
+import { getDeepSeekDirectConfig } from '../config/env.ts';
+import {
+  CLEAR_DRAFT_COMMAND_RE,
+  EDIT_REPLACE_TAG_RE,
+  EDIT_SEARCH_TAG_RE,
+  GREETING_ONLY_RE,
+  REASONING_MODEL_RE,
+  REWRITE_DRAFT_FROM_SCRATCH_RE,
+  SURROUNDING_QUOTES_RE,
+  WRITE_OPEN_XML_RE,
+} from './agentRegex.ts';
+import { formatFriendlyAiError, type CodeAgentUsage } from './codeAgent.ts';
+
+const VALID_CATEGORIES = ['Study Notes', 'Discussion', 'Question', 'Resources', 'Tips'] as const;
+const MAX_HISTORY_TURNS = 4;
+const MAX_HISTORY_CHARS = 450;
+const MAX_CODE_SUMMARY_CHARS = 4000;
+const MAX_DRAFT_CONTEXT_CHARS = 12000;
+const MAX_CONTINUATION_PASSES = 2;
+
+export interface WriteAgentRequest {
+  prompt: string;
+  tone?: string;
+  currentTitle?: string;
+  currentContent?: string;
+  codeSummary?: string;
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+}
+
+export interface WriteAgentResult {
+  title: string;
+  content: string;
+  category?: string;
+  summary: string;
+  changed: boolean;
+  tools: string[];
+  usage?: CodeAgentUsage;
+}
+
+export type WriteAgentStreamEvent =
+  | { type: 'status'; label: string }
+  | { type: 'reasoning_delta'; delta: string }
+  | { type: 'text_delta'; delta: string }
+  | { type: 'title_update'; title: string }
+  | { type: 'content_update'; content: string; streaming?: boolean }
+  | { type: 'category_update'; category: string }
+  | { type: 'tool_done'; detail: string; ok: boolean }
+  | { type: 'done'; result: WriteAgentResult }
+  | { type: 'error'; message: string };
+
+type WriteKind = 'chat' | 'edit' | 'write';
+
+/**
+ * Selects the writing mode without brittle verb lock-in.
+ * Only pure greetings take `chat`; otherwise the model itself decides whether
+ * to reply in Markdown or emit surgical `<edit>` / `<content>` blocks.
+ */
+function classifyWriteTask(prompt: string, hasDraft: boolean): WriteKind {
+  const clean = prompt.trim();
+  if (GREETING_ONLY_RE.test(clean)) return 'chat';
+  if (!hasDraft || REWRITE_DRAFT_FROM_SCRATCH_RE.test(clean)) return 'write';
+  return 'edit';
+}
+
+/**
+ * Production output token budgets: maximizes safe headroom so long articles and
+ * reasoning passes never truncate. `DEEPSEEK_MAX_TOKENS` acts as a direct override.
+ */
+function resolveWriteTokenBudget(kind: WriteKind, model: string): number {
+  const envOverride = Number(process.env.DEEPSEEK_MAX_TOKENS);
+  if (Number.isFinite(envOverride) && envOverride >= 1024) {
+    return Math.floor(envOverride);
+  }
+  const isReasoning = REASONING_MODEL_RE.test(model);
+  if (kind === 'chat') return isReasoning ? 8192 : 4096;
+  if (kind === 'edit') return isReasoning ? 16384 : 8192;
+  return isReasoning ? 24576 : 8192;
+}
+
+/** Applies an exact or CRLF-normalized surgical replacement to the draft body. */
+function applyDraftEdit(source: string, search: string, replace: string): { next: string; ok: boolean } {
+  if (!search) return { next: source, ok: false };
+  if (source.includes(search)) return { next: source.replace(search, replace), ok: true };
+  const normSrc = source.replace(/\r\n/g, '\n');
+  const normSearch = search.replace(/\r\n/g, '\n');
+  if (normSrc.includes(normSearch)) return { next: normSrc.replace(normSearch, replace), ok: true };
+  return { next: source, ok: false };
+}
+
+/** Builds a crisp, strictly language-faithful system prompt for the Writing Agent. */
+function buildWriteSystemPrompt(kind: WriteKind, tone: string): string {
+  const languageRule =
+    'LANGUAGE RULE (STRICT): Always write in the EXACT language(s) the user asks for (e.g., Bahasa Indonesia / Melayu, Arabic العربية, English, bilingual Bahasa + Arabic, etc.). If the user asks for two languages, include BOTH cleanly. If no language is specified, match the language of the user prompt (or current draft). NEVER switch to Persian (Farsi) or any unrequested language.';
+  const linkedCodeRule = [
+    'CONNECTED CODE STUDIO (READ-ONLY CONTEXT):',
+    '- You are connected to the user’s Code Studio tab. When [LINKED CODE STUDIO PROJECT] is present, you can see the actual HTML/CSS/JS game or interactive app they built.',
+    '- Reference its real title, mechanics, controls, scoring, and features accurately — never invent controls or mechanics that are not in the code.',
+    '- OWNERSHIP BOUNDARY: You ONLY own the Write editor (title, category, Markdown body). You NEVER delete, overwrite, or output code to modify Code Studio files.',
+  ].join('\n');
+
+  if (kind === 'chat') {
+    return [
+      'You are the Companion Editorial Writing Agent.',
+      languageRule,
+      linkedCodeRule,
+      'Reply concisely in clean Markdown.',
+    ].join('\n');
+  }
+
+  const tagSpec =
+    kind === 'edit'
+      ? [
+          'SURGICAL EDITING RULE (CRITICAL):',
+          '- If the user is ONLY asking a question or brainstorming (no draft change requested), reply in plain Markdown without XML tags.',
+          '- When editing an existing draft, NEVER rewrite the entire post from the beginning.',
+          '- ALWAYS use targeted `<edit><search>exact snippet copied verbatim from current body</search><replace>updated snippet</replace></edit>` blocks so ONLY the sections that need changes are touched.',
+          '- Use `<content>full updated Markdown body</content>` ONLY if the user explicitly asks to translate or rewrite the entire post.',
+          '',
+          'OUTPUT FORMAT (strict XML tags, no code fences wrapping the tags):',
+          '<plan>1 short sentence stating the exact surgical edit and language(s).</plan>',
+          'Optional: <title>Updated Title</title> (only if title should change)',
+          '<edit><search>exact verbatim snippet from current body</search><replace>updated snippet</replace></edit>',
+          '<summary>1 concise sentence in the user’s language confirming what was updated.</summary>',
+        ]
+      : [
+          'OUTPUT FORMAT (if the user is only asking a question, reply in plain Markdown; otherwise use strict XML tags, no code fences wrapping the tags):',
+          '<plan>1 short sentence stating structure and target language(s).</plan>',
+          '<title>Crisp headline in the requested language(s)</title>',
+          `<category>One of: ${VALID_CATEGORIES.join(', ')}</category>`,
+          '<content>Well-structured Markdown body with clear subheadings, clean paragraphs, and 2-3 relevant hashtags at the end.</content>',
+          '<summary>1 concise sentence summarizing the draft you wrote.</summary>',
+        ];
+
+  return [
+    `You are the Companion Editorial Writing Agent (desired tone: ${tone}).`,
+    'Keep internal reasoning brief and direct so responses are fast and token-efficient.',
+    languageRule,
+    linkedCodeRule,
+    'Write with crisp hooks, clear structure, concrete details, and zero fluff.',
+    '',
+    ...tagSpec,
+  ].join('\n');
+}
+
+/** Builds compact conversation messages with draft & Code Studio context. */
+function buildWriteMessages(
+  params: WriteAgentRequest,
+  kind: WriteKind
+): Array<{ role: 'user' | 'assistant'; content: string }> {
+  const history = (params.history || [])
+    .filter((m) => m && m.content?.trim())
+    .slice(-MAX_HISTORY_TURNS)
+    .map((m) => ({
+      role: m.role,
+      content:
+        m.content.trim().length <= MAX_HISTORY_CHARS
+          ? m.content.trim()
+          : `${m.content.trim().slice(0, MAX_HISTORY_CHARS - 1)}…`,
+    }));
+
+  const parts: string[] = [];
+  if (params.currentTitle?.trim() || params.currentContent?.trim()) {
+    parts.push(
+      `[CURRENT POST DRAFT]\nTitle: ${params.currentTitle || '(untitled)'}\nBody:\n${(params.currentContent || '').slice(0, MAX_DRAFT_CONTEXT_CHARS)}`
+    );
+  }
+  if (params.codeSummary?.trim()) {
+    parts.push(`[LINKED CODE STUDIO PROJECT]\n${params.codeSummary.slice(0, MAX_CODE_SUMMARY_CHARS)}`);
+  }
+  parts.push(params.prompt);
+  return [...history, { role: 'user', content: parts.join('\n\n') }];
+}
+
+/**
+ * Streams the Writing Agent in a single token-efficient pass, emitting live
+ * title, Markdown body, reasoning, tool badges, and exact token usage.
+ */
+export async function streamWriteAgent(
+  params: WriteAgentRequest,
+  onEvent: (event: WriteAgentStreamEvent) => void,
+  abortSignal?: AbortSignal
+): Promise<WriteAgentResult> {
+  // Fast deterministic 0-token `clear` command
+  if (CLEAR_DRAFT_COMMAND_RE.test(params.prompt)) {
+    onEvent({ type: 'title_update', title: '' });
+    onEvent({ type: 'content_update', content: '', streaming: false });
+    onEvent({ type: 'tool_done', detail: 'clear post title & body', ok: true });
+    const cleared: WriteAgentResult = {
+      title: '',
+      content: '',
+      summary: 'Cleared your post title and body.',
+      changed: true,
+      tools: ['clear post title & body'],
+    };
+    onEvent({ type: 'done', result: cleared });
+    return cleared;
+  }
+
+  const direct = getDeepSeekDirectConfig();
+  if (!direct.configured) {
+    throw new Error(formatFriendlyAiError('DEEPSEEK_API_KEY not configured'));
+  }
+
+  const baseTitle = params.currentTitle || '';
+  const baseContent = params.currentContent || '';
+  const hasDraft = Boolean(baseTitle.trim() || baseContent.trim());
+  const tone = (params.tone || 'Professional').trim();
+  const kind = classifyWriteTask(params.prompt, hasDraft);
+
+  let workingTitle = baseTitle;
+  let workingContent = baseContent;
+  let resolvedCategory: string | undefined;
+  let summaryText = '';
+  const tools: string[] = [];
+  const failedEdits: Array<{ search: string; replace: string }> = [];
+  let capturedError: unknown = null;
+  let lastFinishReason = '';
+  let usage: CodeAgentUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+
+  const provider = createOpenAI({
+    apiKey: direct.apiKey,
+    baseURL: direct.apiBaseUrl,
+  });
+
+  // Stateful tag parser for <plan>, <title>, <category>, <content>, <edit>, <clear/>, <summary>
+  let buffer = '';
+  let seenAnyTag = false;
+  type State =
+    | { mode: 'root' }
+    | { mode: 'plan' | 'summary' }
+    | { mode: 'title' | 'category' | 'edit'; buf: string }
+    | { mode: 'content'; buf: string; lastEmitLen: number };
+  let state: State = { mode: 'root' };
+
+  const drain = (isFinal: boolean) => {
+    let guard = 0;
+    while (buffer.length > 0 && guard++ < 500) {
+      if (state.mode === 'root') {
+        const m = WRITE_OPEN_XML_RE.exec(buffer);
+        if (!m) {
+          const lt = buffer.lastIndexOf('<');
+          if (!isFinal && lt !== -1 && buffer.length - lt < 24) {
+            const safe = buffer.slice(0, lt);
+            if (safe && !seenAnyTag) {
+              summaryText += safe;
+              onEvent({ type: 'text_delta', delta: safe });
+            }
+            buffer = buffer.slice(lt);
+            return;
+          }
+          if (!seenAnyTag && buffer) {
+            summaryText += buffer;
+            onEvent({ type: 'text_delta', delta: buffer });
+          }
+          buffer = '';
+          return;
+        }
+        const before = buffer.slice(0, m.index);
+        if (before.trim() && !seenAnyTag) {
+          summaryText += before;
+          onEvent({ type: 'text_delta', delta: before });
+        }
+        seenAnyTag = true;
+        buffer = buffer.slice(m.index + m[0].length);
+        const tag = m[1].toLowerCase();
+        if (tag === 'clear') {
+          workingTitle = '';
+          workingContent = '';
+          onEvent({ type: 'title_update', title: '' });
+          onEvent({ type: 'content_update', content: '', streaming: false });
+          tools.push('clear post draft');
+          onEvent({ type: 'tool_done', detail: 'clear post draft', ok: true });
+          continue;
+        }
+        if (tag === 'plan') state = { mode: 'plan' };
+        else if (tag === 'summary') state = { mode: 'summary' };
+        else if (tag === 'title') state = { mode: 'title', buf: '' };
+        else if (tag === 'category') state = { mode: 'category', buf: '' };
+        else if (tag === 'edit') state = { mode: 'edit', buf: '' };
+        else if (tag === 'content') {
+          state = { mode: 'content', buf: '', lastEmitLen: 0 };
+          onEvent({ type: 'status', label: 'Writing draft…' });
+        }
+        continue;
+      }
+
+      const closeTag = `</${state.mode}>`;
+      const closeIdx = buffer.indexOf(closeTag);
+      if (closeIdx !== -1) {
+        const inner = buffer.slice(0, closeIdx);
+        buffer = buffer.slice(closeIdx + closeTag.length);
+
+        if (state.mode === 'plan') {
+          if (inner) onEvent({ type: 'reasoning_delta', delta: inner });
+        } else if (state.mode === 'summary') {
+          if (inner) {
+            summaryText += inner;
+            onEvent({ type: 'text_delta', delta: inner });
+          }
+        } else if (state.mode === 'title') {
+          const t = (state.buf + inner).replace(SURROUNDING_QUOTES_RE, '').trim();
+          if (t) {
+            workingTitle = t;
+            onEvent({ type: 'title_update', title: t });
+            tools.push('update title');
+            onEvent({ type: 'tool_done', detail: 'update title', ok: true });
+          }
+        } else if (state.mode === 'category') {
+          const cat = (state.buf + inner).trim();
+          if ((VALID_CATEGORIES as readonly string[]).includes(cat)) {
+            resolvedCategory = cat;
+            onEvent({ type: 'category_update', category: cat });
+          }
+        } else if (state.mode === 'content') {
+          const full = (state.buf + inner).replace(/^\n/, '').trim();
+          workingContent = full;
+          onEvent({ type: 'content_update', content: full, streaming: false });
+          const label = hasDraft ? 'update post body' : 'write post body';
+          tools.push(label);
+          onEvent({ type: 'tool_done', detail: label, ok: true });
+        } else if (state.mode === 'edit') {
+          const rawEdit = state.buf + inner;
+          const sm = rawEdit.match(EDIT_SEARCH_TAG_RE);
+          const rm = rawEdit.match(EDIT_REPLACE_TAG_RE);
+          if (sm && rm) {
+            const search = sm[1].replace(/^\n/, '').replace(/\n$/, '');
+            const replace = rm[1].replace(/^\n/, '').replace(/\n$/, '');
+            const res = applyDraftEdit(workingContent, search, replace);
+            if (res.ok) {
+              workingContent = res.next;
+              onEvent({ type: 'content_update', content: workingContent, streaming: false });
+              tools.push('update draft section');
+              onEvent({ type: 'tool_done', detail: 'update draft section', ok: true });
+            } else {
+              failedEdits.push({ search, replace });
+              tools.push('update draft section (target not found)');
+              onEvent({
+                type: 'tool_done',
+                detail: 'update draft section (target not found)',
+                ok: false,
+              });
+            }
+          }
+        }
+        state = { mode: 'root' };
+        continue;
+      }
+
+      const keepTail = isFinal ? 0 : closeTag.length;
+      if (buffer.length <= keepTail) return;
+      const safe = buffer.slice(0, buffer.length - keepTail);
+      buffer = buffer.slice(buffer.length - keepTail);
+
+      if (state.mode === 'plan') {
+        onEvent({ type: 'status', label: 'Planning…' });
+        onEvent({ type: 'reasoning_delta', delta: safe });
+      } else if (state.mode === 'summary') {
+        summaryText += safe;
+        onEvent({ type: 'text_delta', delta: safe });
+      } else if (state.mode === 'content') {
+        state.buf += safe;
+        if (state.buf.length - state.lastEmitLen >= 100) {
+          state.lastEmitLen = state.buf.length;
+          const partial = state.buf.replace(/^\n/, '');
+          workingContent = partial;
+          onEvent({ type: 'content_update', content: partial, streaming: true });
+        }
+      } else if ('buf' in state) {
+        state.buf += safe;
+      }
+    }
+  };
+
+  onEvent({ type: 'status', label: kind === 'chat' ? 'Thinking…' : 'Understanding request…' });
+
+  let rawOutputTail = '';
+
+  const runWritePass = async (
+    system: string,
+    messages: Array<{ role: 'user' | 'assistant'; content: string }>,
+    maxOutputTokens: number,
+    temperature: number
+  ) => {
+    const stream = streamText({
+      model: provider.chat(direct.model),
+      system,
+      messages,
+      temperature,
+      maxOutputTokens,
+      abortSignal,
+      onError: ({ error }) => {
+        capturedError = error;
+      },
+    });
+
+    for await (const part of stream.fullStream) {
+      if (part.type === 'reasoning-delta') {
+        const rText = 'text' in part && typeof part.text === 'string' ? part.text : '';
+        if (rText) {
+          onEvent({ type: 'status', label: 'Reasoning…' });
+          onEvent({ type: 'reasoning_delta', delta: rText });
+        }
+      } else if (part.type === 'text-delta') {
+        rawOutputTail = (rawOutputTail + part.text).slice(-1800);
+        buffer += part.text;
+        drain(false);
+      } else if (part.type === 'finish') {
+        lastFinishReason = String(part.finishReason || '');
+      } else if (part.type === 'error') {
+        capturedError = part.error;
+        throw new Error(formatFriendlyAiError(part.error, direct.model));
+      }
+    }
+
+    try {
+      const u = await stream.usage;
+      usage = {
+        inputTokens: usage.inputTokens + (u.inputTokens || 0),
+        outputTokens: usage.outputTokens + (u.outputTokens || 0),
+        totalTokens:
+          usage.totalTokens + (u.totalTokens || (u.inputTokens || 0) + (u.outputTokens || 0)),
+      };
+    } catch {
+      // Usage optional
+    }
+  };
+
+  const maxBudget = resolveWriteTokenBudget(kind, direct.model);
+  const systemPrompt = buildWriteSystemPrompt(kind, tone);
+  const initialMessages = buildWriteMessages(params, kind);
+  try {
+    await runWritePass(
+      systemPrompt,
+      initialMessages,
+      maxBudget,
+      kind === 'edit' ? 0.35 : 0.6
+    );
+
+    // Seamless auto-continuation when the model hits max_tokens mid-draft
+    for (
+      let cont = 0;
+      cont < MAX_CONTINUATION_PASSES &&
+      lastFinishReason === 'length' &&
+      !abortSignal?.aborted &&
+      (state.mode !== 'root' || !summaryText.trim());
+      cont++
+    ) {
+      onEvent({ type: 'status', label: `Continuing draft (${cont + 1}/${MAX_CONTINUATION_PASSES})…` });
+      await runWritePass(
+        systemPrompt,
+        [
+          ...initialMessages,
+          { role: 'assistant', content: rawOutputTail || '<plan>Continuing…</plan>' },
+          {
+            role: 'user',
+            content:
+              'Continue seamlessly from the exact character where you stopped. Do NOT repeat anything already written. Close all open XML tags and end with <summary>.',
+          },
+        ],
+        maxBudget,
+        0.35
+      );
+    }
+    drain(true);
+  } catch (err) {
+    throw new Error(formatFriendlyAiError(err, direct.model));
+  }
+
+  // Automatic surgical retry if any <edit> block failed to match target text
+  if (failedEdits.length > 0 && !abortSignal?.aborted) {
+    onEvent({ type: 'status', label: 'Retrying surgical edit…' });
+    const retryCountBefore = failedEdits.length;
+    try {
+      const retryPrompt = [
+        'One or more surgical <edit> blocks did not match the exact text in the current draft.',
+        'Do NOT rewrite the whole post. Re-emit ONLY corrected <edit><search>...</search><replace>...</replace></edit> blocks copying the EXACT verbatim text from the draft below:',
+        '',
+        ...failedEdits.map(
+          (fe, idx) => `Failed edit #${idx + 1} intended replacement:\n${fe.replace.slice(0, 1200)}`
+        ),
+        '',
+        `--- CURRENT DRAFT BODY ---\n${workingContent.slice(0, MAX_DRAFT_CONTEXT_CHARS)}`,
+      ].join('\n\n');
+      await runWritePass(
+        'Emit ONLY exact surgical <edit><search>exact verbatim text</search><replace>updated text</replace></edit> blocks. Never rewrite unchanged parts of the draft.',
+        [{ role: 'user', content: retryPrompt }],
+        Math.min(maxBudget, 8192),
+        0.15
+      );
+      drain(true);
+    } catch {
+      // Keep any edits that already succeeded
+    }
+    if (failedEdits.length > retryCountBefore) {
+      failedEdits.splice(retryCountBefore);
+    }
+  }
+
+  if (capturedError && !summaryText.trim() && tools.length === 0) {
+    throw new Error(formatFriendlyAiError(capturedError, direct.model));
+  }
+
+  const changed = workingTitle !== baseTitle || workingContent !== baseContent;
+  const trimmedSummary = summaryText.trim();
+  if (!trimmedSummary && !changed) {
+    if (lastFinishReason === 'length') {
+      throw new Error('The response hit the output token limit before finishing. Try a shorter request.');
+    }
+    throw new Error(`The AI model ("${direct.model}") returned an empty response. Check your .env API key and balance.`);
+  }
+
+  const result: WriteAgentResult = {
+    title: workingTitle,
+    content: workingContent,
+    category: resolvedCategory,
+    summary: trimmedSummary || (changed ? 'Updated your draft.' : 'Done.'),
+    changed,
+    tools,
+    usage: usage.totalTokens > 0 ? usage : undefined,
+  };
+  onEvent({ type: 'done', result });
+  return result;
+}

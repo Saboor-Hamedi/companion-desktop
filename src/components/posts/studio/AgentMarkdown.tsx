@@ -7,6 +7,21 @@
  * Modularization rule: keep every source file strictly <= 700 lines.
  */
 import React from 'react';
+import katex from 'katex';
+
+/** Safely renders inline LaTeX math for Agent rail messages. */
+function renderInlineMath(tex: string): string {
+  try {
+    return katex.renderToString(tex.trim(), {
+      displayMode: false,
+      throwOnError: false,
+      strict: false,
+      trust: false,
+    });
+  } catch {
+    return tex;
+  }
+}
 
 interface AgentMarkdownProps {
   text: string;
@@ -121,7 +136,7 @@ function parseBlocks(raw: string): BlockNode[] {
 function renderInline(text: string): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   const tokenRe =
-    /(`[^`\n]+`|\*\*[^*\n]+?\*\*|\*[^*\n]+?\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))/g;
+    /(`[^`\n]+`|(?<!\\)\$(?!\s)(?:\\.|[^$\n])+?(?<!\s)\$|\*\*[^*\n]+?\*\*|\*[^*\n]+?\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let keyIdx = 0;
@@ -143,6 +158,15 @@ function renderInline(text: string): React.ReactNode[] {
         >
           {token.slice(1, -1)}
         </code>
+      );
+    } else if (token.startsWith('$') && token.endsWith('$') && token.length > 2) {
+      nodes.push(
+        <span
+          key={keyIdx++}
+          dir="ltr"
+          className="inline-block align-baseline"
+          dangerouslySetInnerHTML={{ __html: renderInlineMath(token.slice(1, -1)) }}
+        />
       );
     } else if (token.startsWith('**') && token.endsWith('**')) {
       nodes.push(
@@ -201,6 +225,7 @@ export function AgentMarkdown({ text, isError = false }: AgentMarkdownProps) {
           return (
             <div
               key={idx}
+              dir="ltr"
               className="overflow-hidden rounded-[6px] border"
               style={{
                 backgroundColor: 'var(--bg-surface)',
@@ -232,7 +257,7 @@ export function AgentMarkdown({ text, isError = false }: AgentMarkdownProps) {
           const sizeClass =
             block.level === 1 ? 'text-[13px] font-semibold' : 'text-xs font-semibold';
           return (
-            <p key={idx} className={sizeClass} style={{ color: 'var(--text-primary)' }}>
+            <p key={idx} dir="auto" className={sizeClass} style={{ color: 'var(--text-primary)' }}>
               {renderInline(block.content)}
             </p>
           );
@@ -242,7 +267,8 @@ export function AgentMarkdown({ text, isError = false }: AgentMarkdownProps) {
           return (
             <blockquote
               key={idx}
-              className="border-l-2 pl-2.5 italic"
+              dir="auto"
+              className="border-s-2 ps-2.5 italic"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }}
             >
               {renderInline(block.content)}
@@ -252,9 +278,9 @@ export function AgentMarkdown({ text, isError = false }: AgentMarkdownProps) {
 
         if (block.type === 'ul') {
           return (
-            <ul key={idx} className="list-disc space-y-1 pl-4">
+            <ul key={idx} dir="auto" className="list-disc space-y-1 ps-4">
               {block.items.map((item, j) => (
-                <li key={j}>{renderInline(item)}</li>
+                <li key={j} dir="auto">{renderInline(item)}</li>
               ))}
             </ul>
           );
@@ -262,16 +288,16 @@ export function AgentMarkdown({ text, isError = false }: AgentMarkdownProps) {
 
         if (block.type === 'ol') {
           return (
-            <ol key={idx} className="list-decimal space-y-1 pl-4">
+            <ol key={idx} dir="auto" className="list-decimal space-y-1 ps-4">
               {block.items.map((item, j) => (
-                <li key={j}>{renderInline(item)}</li>
+                <li key={j} dir="auto">{renderInline(item)}</li>
               ))}
             </ol>
           );
         }
 
         return (
-          <p key={idx} className="whitespace-pre-wrap">
+          <p key={idx} dir="auto" className="whitespace-pre-wrap">
             {renderInline(block.content)}
           </p>
         );

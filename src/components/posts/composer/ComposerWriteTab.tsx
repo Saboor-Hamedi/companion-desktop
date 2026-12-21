@@ -6,7 +6,7 @@
  * settings for pricing, 20s Free Glimpse, category, links, and attachments).
  * Modularization rule: keep every source file strictly <= 700 lines.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Eye,
   Image as ImageIcon,
@@ -22,6 +22,7 @@ import type {
 } from '../../../types/index.ts';
 import { POST_TONES, THUMBNAIL_STYLES } from '../../../utils/posts.ts';
 import { extractYouTubeId } from '../../../utils/youtube.ts';
+import { api } from '../../../services/api.ts';
 import { MarkdownContent } from '../../ui/MarkdownContent.tsx';
 import { YouTubeEmbed } from '../YouTubeEmbed.tsx';
 import { AgentRailPane, type AgentRailMessage } from '../studio/AgentRailPane.tsx';
@@ -63,7 +64,7 @@ export interface ComposerWriteTabProps {
   canUseAi: boolean;
   showAiDrawer: boolean;
   aiPrompt: string;
-  generating: boolean;
+  codeSummary?: string;
   onChangeProductType: (next: ProductType) => void;
   onChangeTitle: (next: string) => void;
   onChangeContent: (next: string) => void;
@@ -89,9 +90,6 @@ export interface ComposerWriteTabProps {
   onChangeIsFeatured: (next: boolean) => void;
   onToggleAiDrawer: () => void;
   onChangeAiPrompt: (next: string) => void;
-  onAiGenerate: (
-    overridePrompt?: string
-  ) => Promise<{ title: string; content: string; tools?: string[] } | null>;
 }
 
 /**
@@ -123,7 +121,7 @@ export function ComposerWriteTab({
   canUseAi,
   showAiDrawer,
   aiPrompt,
-  generating,
+  codeSummary,
   onChangeProductType,
   onChangeTitle,
   onChangeContent,
@@ -149,16 +147,19 @@ export function ComposerWriteTab({
   onChangeIsFeatured,
   onToggleAiDrawer,
   onChangeAiPrompt,
-  onAiGenerate,
 }: ComposerWriteTabProps) {
   const [previewMode, setPreviewMode] = useState(false);
+  const [textDir, setTextDir] = useState<'auto' | 'ltr' | 'rtl'>('auto');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [agentWidth, setAgentWidth] = useState(280);
   const [resizingAgent, setResizingAgent] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [stepLabel, setStepLabel] = useState('');
   const [agentMessages, setAgentMessages] = useState<AgentRailMessage[]>([]);
   const [revertSnapshot, setRevertSnapshot] = useState<{ title: string; content: string } | null>(
     null
   );
+  const abortRef = useRef<AbortController | null>(null);
   const validYoutubePreview = extractYouTubeId(youtubeUrl);
 
   /** Handles drag-to-resize on the right-side Writing Agent rail. */
@@ -177,41 +178,109 @@ export function ComposerWriteTab({
     };
   }, [resizingAgent]);
 
-  /** Sends a prompt to the Writing Agent, records chat history, and saves a revert snapshot. */
+  /** Streams a prompt to the language-aware Writing Agent with live draft updates. */
   const handleSendToAgent = async (overridePrompt?: string) => {
     const text = (overridePrompt ?? aiPrompt).trim();
     if (!text || generating) return;
-    setRevertSnapshot({ title, content });
+
+    const assistantId = `wa-${Date.now()}`;
+    const prevSnapshot = { title, content };
+    const historyPayload = agentMessages
+      .filter((m) => !m.error && m.text.trim())
+      .slice(-6)
+      .map((m) => ({ role: m.role, content: m.text }));
+
+    setGenerating(true);
+    setStepLabel('Understanding request…');
+    onChangeAiPrompt('');
     setAgentMessages((prev) => [
       ...prev.map((m) => ({ ...m, canRevert: false })),
       { id: `wu-${Date.now()}`, role: 'user', text },
+      { id: assistantId, role: 'assistant', text: '', tools: [] },
     ]);
-    onChangeAiPrompt('');
+
+    let streamedText = '';
+    let streamedReasoning = '';
+    const liveTools: string[] = [];
+
+    const updateAssistant = (patch: Partial<AgentRailMessage>) => {
+      setAgentMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, ...patch } : m)));
+    };
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     try {
-      const draft = await onAiGenerate(text);
-      if (draft) {
-        setAgentMessages((prev) => [
-          ...prev,
-          {
-            id: `wa-${Date.now()}`,
-            role: 'assistant',
-            text: draft.content ? 'Draft updated in your editor.' : 'Cleared draft as requested.',
-            tools: draft.tools?.length ? draft.tools : [`write "${draft.title || 'post'}"`],
-            canRevert: true,
-          },
-        ]);
-      }
-    } catch (err) {
-      setAgentMessages((prev) => [
-        ...prev,
+      const result = await api.aiStreamDraft(
         {
-          id: `we-${Date.now()}`,
-          role: 'assistant',
-          text: err instanceof Error ? err.message : 'Unable to generate draft.',
-          error: true,
+          prompt: text,
+          tone,
+          currentTitle: title.trim() || undefined,
+          currentContent: content.trim() || undefined,
+          codeSummary,
+          history: historyPayload,
         },
-      ]);
+        (ev) => {
+          if (ev.type === 'status' && ev.label) {
+            setStepLabel(ev.label);
+          } else if (ev.type === 'reasoning_delta' && ev.delta) {
+            streamedReasoning += ev.delta;
+            updateAssistant({ reasoning: streamedReasoning });
+          } else if (ev.type === 'text_delta' && ev.delta) {
+            streamedText += ev.delta;
+            updateAssistant({ text: streamedText });
+          } else if (ev.type === 'title_update' && typeof ev.title === 'string') {
+            onChangeTitle(ev.title);
+          } else if (ev.type === 'content_update' && typeof ev.content === 'string') {
+            onChangeContent(ev.content);
+          } else if (ev.type === 'category_update' && ev.category) {
+            onChangeCategory(ev.category);
+          } else if (ev.type === 'tool_done' && ev.detail) {
+            liveTools.push(ev.detail);
+            updateAssistant({ tools: [...liveTools] });
+          }
+        },
+        controller.signal
+      );
+
+      if (result.changed) {
+        setRevertSnapshot(prevSnapshot);
+        onChangeTitle(result.title);
+        onChangeContent(result.content);
+        if (result.category) onChangeCategory(result.category);
+      }
+
+      updateAssistant({
+        text: result.summary || streamedText || (result.changed ? 'Draft updated.' : ''),
+        tools: liveTools.length > 0 ? [...liveTools] : result.tools,
+        badge: result.changed ? 'Updated' : 'Replied',
+        usage: result.usage,
+        canRevert: result.changed,
+      });
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        updateAssistant({
+          text: streamedText || 'Generation stopped.',
+          badge: 'Stopped',
+          canRevert: false,
+        });
+      } else {
+        updateAssistant({
+          text: err instanceof Error ? err.message : 'Unable to reach Writing Agent.',
+          error: true,
+          canRevert: false,
+        });
+      }
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+      setGenerating(false);
+      setStepLabel('');
     }
+  };
+
+  /** Cancels an in-flight Writing Agent stream immediately. */
+  const handleStopAgent = () => {
+    abortRef.current?.abort();
   };
 
   /** Restores the title and body from before the last Writing Agent edit. */
@@ -435,16 +504,17 @@ export function ComposerWriteTab({
         </div>
       )}
 
-      {/* Clean Editorial Writing Surface (same --bg-surface & crisp proportions as Code Studio) */}
+      {/* Clean Editorial Writing Surface (multilingual BiDi + crisp Arabic/Latin typography) */}
       <div
         className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-8"
         style={{ backgroundColor: 'var(--bg-surface)' }}
       >
         <div className="mx-auto flex h-full max-w-2xl flex-col">
           {previewMode ? (
-            <div className="space-y-3">
+            <div className="space-y-3" dir={textDir === 'auto' ? undefined : textDir}>
               <h1
-                className="font-serif text-xl font-bold tracking-tight"
+                dir={textDir}
+                className="editorial-title text-xl font-bold"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {title || 'Untitled Post'}
@@ -458,22 +528,65 @@ export function ComposerWriteTab({
             <>
               <input
                 type="text"
+                dir={textDir}
                 value={title}
                 onChange={(e) => onChangeTitle(e.target.value)}
                 placeholder="Post title…"
-                className="w-full border-0 bg-transparent pb-2.5 font-serif text-xl font-bold tracking-tight outline-none"
-                style={{ color: 'var(--text-primary)' }}
+                className="editorial-title w-full border-0 border-b bg-transparent pb-2.5 text-xl font-bold outline-none"
+                style={{
+                  color: 'var(--text-primary)',
+                  borderColor: 'var(--border-hairline)',
+                }}
               />
               <textarea
+                dir={textDir}
                 value={content}
                 onChange={(e) => onChangeContent(e.target.value)}
-                placeholder="Write your post, instructions, or notes in Markdown…"
-                className="min-h-[280px] w-full flex-1 resize-none border-0 bg-transparent font-serif text-[14px] leading-relaxed outline-none"
+                placeholder="Write your post, instructions, or notes in Markdown (supports Arabic, Bahasa, English & more)…"
+                className="editorial-body mt-3 min-h-[280px] w-full flex-1 resize-none border-0 bg-transparent text-[15px] outline-none"
                 style={{ color: 'var(--text-primary)' }}
               />
             </>
           )}
         </div>
+      </div>
+
+      {/* Subtle Bottom Status Strip: BiDi Direction Toggle + Word Count */}
+      <div
+        className="flex h-7 shrink-0 items-center justify-between border-t px-2.5 text-[10.5px]"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-hairline)',
+          color: 'var(--text-tertiary)',
+        }}
+      >
+        <div className="flex items-center gap-1">
+          <span>Direction:</span>
+          {(['auto', 'ltr', 'rtl'] as const).map((d) => (
+            <button
+              key={d}
+              type="button"
+              onClick={() => setTextDir(d)}
+              className="h-5 cursor-pointer rounded-[4px] px-1.5 font-mono text-[10px] uppercase transition-colors"
+              style={{
+                backgroundColor: textDir === d ? 'var(--bg-muted)' : 'transparent',
+                color: textDir === d ? 'var(--text-primary)' : 'var(--text-secondary)',
+              }}
+              title={
+                d === 'auto'
+                  ? 'Automatic per-paragraph direction (LTR & RTL mixed)'
+                  : d === 'ltr'
+                  ? 'Force Left-to-Right'
+                  : 'Force Right-to-Left (Arabic / Persian / Urdu)'
+              }
+            >
+              {d}
+            </button>
+          ))}
+        </div>
+        <span className="font-mono text-[10px]">
+          {content.trim() ? content.trim().split(/\s+/).length : 0} words · {content.length} chars
+        </span>
       </div>
       </div>
 
@@ -497,7 +610,7 @@ export function ComposerWriteTab({
             emptySubtitle="The agent reads your current post and Code Studio files so it can write, update, or clear cleanly."
             suggestions={WRITE_SUGGESTIONS}
             generating={generating}
-            stepLabel={`Writing in ${tone.toLowerCase()} tone…`}
+            stepLabel={stepLabel || `Writing in ${tone.toLowerCase()} tone…`}
             footerTop={
               <div className="flex flex-wrap items-center gap-1">
                 {POST_TONES.map((t) => (
@@ -518,6 +631,7 @@ export function ComposerWriteTab({
             }
             onChangePrompt={onChangeAiPrompt}
             onSend={(override) => void handleSendToAgent(override)}
+            onStop={handleStopAgent}
             onRevert={handleRevertDraft}
             onCollapse={onToggleAiDrawer}
           />

@@ -18,6 +18,12 @@ export {
   type CodeAgentResult,
   type CodeAgentStreamEvent,
 } from './codeAgent.ts';
+export {
+  streamWriteAgent,
+  type WriteAgentRequest,
+  type WriteAgentResult,
+  type WriteAgentStreamEvent,
+} from './writeAgent.ts';
 
 /**
  * Companion AI is powered exclusively by the user's DeepSeek Supabase Edge

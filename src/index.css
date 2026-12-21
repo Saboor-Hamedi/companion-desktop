@@ -2,8 +2,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-serif: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-serif: "Plus Jakarta Sans", "Inter", "Noto Sans Arabic", "Geeza Pro", "Tahoma", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-sans: "Inter", "Noto Sans Arabic", "Geeza Pro", "Tahoma", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
@@ -57,6 +57,24 @@
     rgba(201, 74, 56, 0.055),
     transparent 70%
   );
+}
+
+/* Multilingual editorial inputs: per-paragraph BiDi (plaintext), zero negative
+   letter-spacing (preserves Arabic/Persian cursive ligatures), and generous line-height
+   so Arabic harakat/diacritics never clip. */
+.editorial-title {
+  font-family: var(--font-serif);
+  letter-spacing: normal;
+  line-height: 1.45;
+  unicode-bidi: plaintext;
+}
+
+.editorial-body {
+  font-family: var(--font-sans);
+  letter-spacing: normal;
+  line-height: 1.85;
+  unicode-bidi: plaintext;
+  tab-size: 2;
 }
 
 /* Exactly one password-reveal eye: suppress native Edge/WebView2 eye */

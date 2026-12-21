@@ -161,13 +161,13 @@ async function handleGenerate(payload: GeneratePayload): Promise<Response> {
 
   const systemPrompt =
     payload.systemPrompt ||
-    'You are an editorial writer for Companion. Return only valid JSON with title, content (Markdown), category, and tags.';
+    'You are an editorial writer for Companion. Always write strictly in the exact language(s) requested by the user (e.g. Bahasa, Arabic, English, bilingual — never force Persian). Return only valid JSON with title, content (Markdown), category, and tags.';
 
   const messages: ChatMessage[] = [
     { role: 'system', content: systemPrompt },
     {
       role: 'user',
-      content: `Write an editorial knowledge article based on this brief:\n"${prompt}"\n\nDesired tone: ${payload.tone || 'Professional'}`,
+      content: `Write an editorial knowledge article strictly in the language(s) requested in this brief:\n"${prompt}"\n\nDesired tone: ${payload.tone || 'Professional'}`,
     },
   ];
 

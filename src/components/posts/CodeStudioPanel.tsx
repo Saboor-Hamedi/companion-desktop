@@ -81,6 +81,7 @@ export function CodeStudioPanel({
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const blobUrlRef = useRef<string>('');
   const nextLogIdRef = useRef(1);
+  const abortRef = useRef<AbortController | null>(null);
 
   /** Handles smooth drag-to-resize for both the right-side Agent rail and Editor/Preview split. */
   useEffect(() => {
@@ -295,6 +296,9 @@ export function CodeStudioPanel({
       setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, ...patch } : m)));
     };
 
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     try {
       const result = await api.aiStreamCode(
         {
@@ -306,7 +310,7 @@ export function CodeStudioPanel({
           history: historyPayload,
           postContext:
             title.trim() || postBody?.trim()
-              ? { title: title.trim(), content: (postBody || '').slice(0, 2000) }
+              ? { title: title.trim(), content: (postBody || '').slice(0, 12000) }
               : undefined,
         },
         (ev) => {
@@ -326,7 +330,7 @@ export function CodeStudioPanel({
             working[ev.file] = ev.content;
             setActiveFile(ev.file);
             onChangeFiles({ ...working });
-            if (ev.detail) {
+            if (!ev.streaming && ev.detail) {
               liveTools.push(ev.detail);
               updateAssistantMsg({ tools: [...liveTools] });
             }
@@ -334,7 +338,8 @@ export function CodeStudioPanel({
             liveTools.push(ev.detail);
             updateAssistantMsg({ tools: [...liveTools] });
           }
-        }
+        },
+        controller.signal
       );
 
       // Ensure final synced state matches the server's final result
@@ -368,15 +373,33 @@ export function CodeStudioPanel({
         text: result.summary || streamedText || (changed ? 'Updated your Code Studio files.' : ''),
         tools: finalTools,
         badge: changed ? 'Verified' : 'Replied',
+        usage: result.usage,
         canRevert: changed,
       });
     } catch (err) {
-      const errText = err instanceof Error ? err.message : 'Unable to reach AI Code Agent.';
-      updateAssistantMsg({ text: errText, error: true, canRevert: false });
+      if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        if (anyChanged) setUndoSnapshot(previousFiles);
+        updateAssistantMsg({
+          text: streamedText || 'Generation stopped.',
+          badge: 'Stopped',
+          canRevert: anyChanged,
+        });
+      } else {
+        // Restore previous clean files if an error cut off mid-stream so broken code never poisons future turns
+        if (anyChanged) onChangeFiles(previousFiles);
+        const errText = err instanceof Error ? err.message : 'Unable to reach AI Code Agent.';
+        updateAssistantMsg({ text: errText, error: true, canRevert: false });
+      }
     } finally {
+      if (abortRef.current === controller) abortRef.current = null;
       setAiGenerating(false);
       setAiStepLabel('');
     }
+  };
+
+  /** Cancels an in-flight Code Studio agent stream immediately. */
+  const handleStopAi = () => {
+    abortRef.current?.abort();
   };
 
   /** Reverts the last AI edit back to the user's previous files. */
@@ -515,10 +538,18 @@ export function CodeStudioPanel({
             emptyHeading={hasCode ? 'Ready to edit your code' : 'What would you like to build?'}
             emptySubtitle={
               hasCode
-                ? 'Uses surgical read/update/insert/clear tools while preserving your existing script.'
+                ? 'Uses surgical edits while preserving your existing code and reading your linked Write post.'
+                : title.trim() || postBody?.trim()
+                ? 'Connected to your Write post — ask to build a game, quiz, or interactive experience directly from it.'
                 : 'Describe a game, lesson, or website — or drop .html, .css, and .js files into the editor.'
             }
-            suggestions={hasCode ? [] : CODE_SUGGESTIONS}
+            suggestions={
+              hasCode
+                ? []
+                : title.trim() || postBody?.trim()
+                ? ['Build a playable game based on my Write post', ...CODE_SUGGESTIONS.slice(0, 2)]
+                : CODE_SUGGESTIONS
+            }
             generating={aiGenerating}
             stepLabel={aiStepLabel}
             footerTop={
@@ -545,6 +576,7 @@ export function CodeStudioPanel({
             }
             onChangePrompt={setAiPrompt}
             onSend={(override) => void handleAiSend(override)}
+            onStop={handleStopAi}
             onRevert={handleRevert}
             onCollapse={() => setAgentOpen(false)}
           />
