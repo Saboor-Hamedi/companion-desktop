@@ -1,6 +1,6 @@
 /**
  * @file src/utils/mascots.ts
- * Official Companion Startup Mascot Kit: **Nurif** (The Little Lantern Bot)
+ * Official Companion Startup Mascot Kit: **Nuri** (The Little Lantern Bot)
  * and **Rafi** (The Pocket Study Bot) — designed for Muslim kids' lessons,
  * quizzes, posts, and HTML5 games.
  *
@@ -9,7 +9,7 @@
  * Modularization rule: keep every source file strictly <= 700 lines.
  */
 
-export type MascotId = 'nurif' | 'rafi';
+export type MascotId = 'nuri' | 'rafi';
 
 export type MascotMood =
   | 'idle'
@@ -24,6 +24,8 @@ export interface MascotProfile {
   name: string;
   role: string;
   tagline: string;
+  personality: string;
+  bestFor: string;
   primaryColor: string;
   accentColor: string;
   surfaceTint: string;
@@ -32,22 +34,26 @@ export interface MascotProfile {
 }
 
 export const MASCOT_PROFILES: Record<MascotId, MascotProfile> = {
-  nurif: {
-    id: 'nurif',
-    name: 'Nurif',
+  nuri: {
+    id: 'nuri',
+    name: 'Nuri',
     role: 'Lantern Guide Bot',
     tagline: 'Warm light for stories, Duas, Hijaiyah & gentle learning',
+    personality: 'Gentle, calm, warm, patient, greets with "Assalamu Alaikum!", celebrates with "MashaAllah!" and gives kind, reassuring hints.',
+    bestFor: 'Stories, Duas, Hijaiyah & Arabic alphabet, Islamic manners (Adab), welcoming intros, and calm hints.',
     primaryColor: '#0F9D8A',
     accentColor: '#F5B82E',
     surfaceTint: 'rgba(15, 157, 138, 0.08)',
     borderTint: 'rgba(15, 157, 138, 0.28)',
-    aliases: ['nurif', 'nuri', 'noor', 'nur'],
+    aliases: ['nuri', 'nurif', 'noor', 'nur'],
   },
   rafi: {
     id: 'rafi',
     name: 'Rafi',
     role: 'Pocket Study Bot',
     tagline: 'Playful buddy for quizzes, games, puzzles & star streaks',
+    personality: 'Playful, curious, energetic study buddy with golden headphones and a star belly badge who cheers on combos, challenges, and star streaks.',
+    bestFor: 'Quizzes, arcade mini-games, puzzles, math & science adventures, score streaks, and cheerful celebrations.',
     primaryColor: '#10B981',
     accentColor: '#F59E0B',
     surfaceTint: 'rgba(245, 158, 11, 0.08)',
@@ -64,6 +70,42 @@ export const MASCOT_MOODS: readonly MascotMood[] = [
   'encourage',
   'wave',
 ] as const;
+
+/** Shared canonical character brief for all Companion AI agents (Code Studio, Writing, AI Tutor). */
+export function buildMascotAgentBrief(surface: 'code' | 'markdown' | 'tutor'): string {
+  const nuri = MASCOT_PROFILES.nuri;
+  const rafi = MASCOT_PROFILES.rafi;
+  const base = [
+    'OFFICIAL COMPANION CHARACTERS — NURI & RAFI (MUSLIM KIDS LEARNING COMPANIONS):',
+    `- **${nuri.name}** (id: \`"nuri"\`, aliases: nuri/nurif/noor/nur) — ${nuri.role}: Warm Emerald Teal (\`${nuri.primaryColor}\`) + Lantern Gold (\`${nuri.accentColor}\`), golden crescent topper, soft lantern glow. Personality: ${nuri.personality} Best for: ${nuri.bestFor}`,
+    `- **${rafi.name}** (id: \`"rafi"\`, aliases: rafi/rafiq/rafee) — ${rafi.role}: Bright Mint-Emerald (\`${rafi.primaryColor}\`) + Honey Gold (\`${rafi.accentColor}\`), golden headphones, crescent-sprout antenna, 8-point star badge. Personality: ${rafi.personality} Best for: ${rafi.bestFor}`,
+    '- **Duo Teamwork**: Kids can play with Nuri alone, Rafi alone, switch between them, or see both together (e.g., Nuri welcomes & explains gently while Rafi hosts quiz rounds & cheers star streaks). Always keep tone warm, age-appropriate, encouraging, and never harsh on wrong answers.',
+    `- **6 Live Moods**: ${MASCOT_MOODS.map((m) => `\`"${m}"\``).join(', ')} (also supports friendly aliases like \`"salam"\`→wave, \`"correct"\`→celebrate, \`"wrong"\`→encourage, \`"curious"\`→thinking).`,
+  ];
+
+  if (surface === 'code') {
+    return [
+      ...base,
+      '- **HTML5 Runtime (`window.CompanionMascots` — auto-injected offline, zero external assets)**: Whenever the user mentions Nuri (or Nurif), Rafi (or Rafiq), or asks for a kids game/quiz/lesson, ALWAYS use `window.CompanionMascots`:',
+      '  * DOM/Quiz UI: `const m = window.CompanionMascots.mount("mascotEl", { character: "nuri", mood: "wave", size: 88, speech: "Assalamu Alaikum!" });` then react live via `m.say("MashaAllah!", "celebrate")`, `m.say("Good try!", "encourage")`, `m.setMood("thinking")`, or `m.setCharacter("rafi")`.',
+      '  * Inline SVG: `el.innerHTML = window.CompanionMascots.svg("rafi", "happy", 72);`',
+      '  * 2D Canvas games (60 FPS): `window.CompanionMascots.drawToCanvas(ctx, "nuri", mood, x, y, 72);` (or `"rafi"`).',
+    ].join('\n');
+  }
+
+  if (surface === 'markdown') {
+    return [
+      ...base,
+      '- **Markdown Callouts**: Whenever the user mentions Nuri (or Nurif), Rafi (or Rafiq), or asks for a kids lesson/story/quiz post, embed live animated mascot callouts using:',
+      '  `:::nuri[wave]` or `:::rafi[celebrate]` followed by their speech lines, closed with `:::` on its own line (you can include both Nuri and Rafi in the same post!).',
+    ].join('\n');
+  }
+
+  return [
+    ...base,
+    '- When answering questions about Nuri or Rafi, describe their exact roles, designs, and moods accurately. For kids lessons or quizzes, you may include `:::nuri[wave]` or `:::rafi[celebrate]` ... `:::` callout blocks.',
+  ].join('\n');
+}
 
 /** Normalizes any character name or alias (`Nuri`, `Nurif`, `Rafiq`, `Rafi`) into a MascotId. */
 export function resolveMascotId(raw: unknown): MascotId | null {
@@ -168,7 +210,7 @@ function renderCelebrateSparkles(): string {
 }
 
 /**
- * Renders **Nurif** (The Little Lantern Bot) or **Rafi** (The Pocket Study Bot)
+ * Renders **Nuri** (The Little Lantern Bot) or **Rafi** (The Pocket Study Bot)
  * as a clean, self-contained SVG string with subtle CSS animations.
  */
 export function renderMascotSvg(
@@ -198,7 +240,7 @@ export function renderMascotSvg(
     </style>`
     : '';
 
-  if (character === 'nurif') {
+  if (character === 'nuri') {
     const glowOpacity = mood === 'celebrate' ? '0.45' : mood === 'happy' ? '0.28' : '0.18';
     const rightHand =
       mood === 'wave'
@@ -211,20 +253,20 @@ export function renderMascotSvg(
         ? `<circle cx="21" cy="54" r="8" fill="#0F9D8A" stroke="#F5B82E" stroke-width="2.4"/>`
         : `<circle cx="23" cy="76" r="7.5" fill="#0F9D8A" stroke="#F5B82E" stroke-width="2.2"/>`;
 
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="${size}" height="${size}" role="img" aria-label="Nurif the Lantern Bot (${mood})">
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="${size}" height="${size}" role="img" aria-label="Nuri the Lantern Bot (${mood})">
   ${inlineStyle}
   <defs>
-    <radialGradient id="nurifGlow-${mood}" cx="50%" cy="46%" r="50%">
+    <radialGradient id="nuriGlow-${mood}" cx="50%" cy="46%" r="50%">
       <stop offset="0%" stop-color="#F5B82E" stop-opacity="${glowOpacity}"/>
       <stop offset="100%" stop-color="#F5B82E" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="nurifBody-${mood}" x1="0%" y1="0%" x2="0%" y2="100%">
+    <linearGradient id="nuriBody-${mood}" x1="0%" y1="0%" x2="0%" y2="100%">
       <stop offset="0%" stop-color="#19B5A0"/>
       <stop offset="100%" stop-color="#0B7A6B"/>
     </linearGradient>
   </defs>
   <ellipse cx="60" cy="111" rx="24" ry="4.5" fill="#0F172A" opacity="0.16"/>
-  <circle cx="60" cy="60" r="52" fill="url(#nurifGlow-${mood})"/>
+  <circle cx="60" cy="60" r="52" fill="url(#nuriGlow-${mood})"/>
   ${mood === 'celebrate' ? renderCelebrateSparkles() : ''}
   <g class="${animClass}">
     <!-- Lantern crown & golden crescent charm -->
@@ -234,7 +276,7 @@ export function renderMascotSvg(
     ${leftHand}
     ${rightHand}
     <!-- Lantern dome body -->
-    <rect x="29" y="31" width="62" height="68" rx="28" fill="url(#nurifBody-${mood})" stroke="#F5B82E" stroke-width="3"/>
+    <rect x="29" y="31" width="62" height="68" rx="28" fill="url(#nuriBody-${mood})" stroke="#F5B82E" stroke-width="3"/>
     <!-- Soft top sheen -->
     <path d="M40 38 Q60 32 80 38" fill="none" stroke="#FFF9EE" stroke-width="2.4" stroke-linecap="round" opacity="0.45"/>
     <!-- Smooth dark visor -->
@@ -305,13 +347,13 @@ export function renderMascotSvg(
  */
 export function buildMascotRuntimeScript(): string {
   const preRendered: Record<MascotId, Record<MascotMood, string>> = {
-    nurif: {
-      idle: renderMascotSvg('nurif', 'idle', { size: 120, animated: true }),
-      happy: renderMascotSvg('nurif', 'happy', { size: 120, animated: true }),
-      thinking: renderMascotSvg('nurif', 'thinking', { size: 120, animated: true }),
-      celebrate: renderMascotSvg('nurif', 'celebrate', { size: 120, animated: true }),
-      encourage: renderMascotSvg('nurif', 'encourage', { size: 120, animated: true }),
-      wave: renderMascotSvg('nurif', 'wave', { size: 120, animated: true }),
+    nuri: {
+      idle: renderMascotSvg('nuri', 'idle', { size: 120, animated: true }),
+      happy: renderMascotSvg('nuri', 'happy', { size: 120, animated: true }),
+      thinking: renderMascotSvg('nuri', 'thinking', { size: 120, animated: true }),
+      celebrate: renderMascotSvg('nuri', 'celebrate', { size: 120, animated: true }),
+      encourage: renderMascotSvg('nuri', 'encourage', { size: 120, animated: true }),
+      wave: renderMascotSvg('nuri', 'wave', { size: 120, animated: true }),
     },
     rafi: {
       idle: renderMascotSvg('rafi', 'idle', { size: 120, animated: true }),
@@ -329,13 +371,13 @@ export function buildMascotRuntimeScript(): string {
   var SVGS=${payload};
   var CACHE={};
   function normChar(c){
-    var s=String(c||'nurif').trim().toLowerCase();
+    var s=String(c||'nuri').trim().toLowerCase();
     if(s==='rafi'||s==='rafiq'||s==='rafee')return 'rafi';
-    return 'nurif';
+    return 'nuri';
   }
   function normMood(m){
     var s=String(m||'idle').trim().toLowerCase();
-    if(SVGS.nurif[s])return s;
+    if(SVGS.nuri[s])return s;
     if(s==='excited'||s==='win'||s==='cheer'||s==='correct')return 'celebrate';
     if(s==='sad'||s==='wrong'||s==='retry'||s==='support')return 'encourage';
     if(s==='think'||s==='curious'||s==='question')return 'thinking';
@@ -344,7 +386,7 @@ export function buildMascotRuntimeScript(): string {
     return 'idle';
   }
   function getSvg(character,mood,size){
-    var c=normChar(character),m=normMood(mood),raw=SVGS[c][m]||SVGS.nurif.idle;
+    var c=normChar(character),m=normMood(mood),raw=SVGS[c][m]||SVGS.nuri.idle;
     if(size){
       var n=Math.max(20,Math.round(Number(size)||96));
       return raw.replace(/width="\\d+" height="\\d+"/, 'width="'+n+'" height="'+n+'"');
@@ -404,7 +446,7 @@ export function buildMascotRuntimeScript(): string {
     };
   }
   window.CompanionMascots={
-    list:function(){return ['nurif','rafi'];},
+    list:function(){return ['nuri','rafi'];},
     svg:getSvg,
     mount:mount,
     drawToCanvas:drawToCanvas

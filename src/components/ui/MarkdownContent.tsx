@@ -120,7 +120,7 @@ function parseMarkdownBlocks(raw: string): MdBlock[] {
       continue;
     }
 
-    // 1a) Companion mascot callout (:::nurif[wave] ... ::: or :::rafi[celebrate] ... :::)
+    // 1a) Companion mascot callout (:::nuri[wave] ... ::: or :::rafi[celebrate] ... :::)
     const mascotOpen = line.match(/^\s*:::([A-Za-z]+)(?:\[([^\]]*)\])?\s*$/);
     if (mascotOpen) {
       const charId = resolveMascotId(mascotOpen[1]);

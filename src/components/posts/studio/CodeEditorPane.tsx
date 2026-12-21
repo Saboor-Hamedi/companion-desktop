@@ -496,7 +496,7 @@ export function CodeEditorPane({
                 >
                   <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: '#0f9d8a' }} />
                   <div className="min-w-0">
-                    <div className="font-medium leading-tight">Nurif &amp; Rafi Quiz</div>
+                    <div className="font-medium leading-tight">Nuri &amp; Rafi Quiz</div>
                     <div className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
                       Live animated mascots
                     </div>

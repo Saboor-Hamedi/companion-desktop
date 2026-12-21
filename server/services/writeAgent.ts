@@ -28,6 +28,7 @@ import { formatFriendlyAiError, type AgentChangeDiff, type CodeAgentUsage } from
 import { compressConversationHistory } from './agentContextUtils.ts';
 import { buildCompactDiff } from './codeAgentSupport.ts';
 import { extractUrlsFromText, scrapeWebUrl } from './webScraper.ts';
+import { buildMascotAgentBrief } from '../../src/utils/mascots.ts';
 
 const VALID_CATEGORIES = ['Study Notes', 'Discussion', 'Question', 'Resources', 'Tips'] as const;
 const MAX_HISTORY_TURNS = 6;
@@ -139,12 +140,7 @@ function buildWriteSystemPrompt(kind: WriteKind, tone: string): string {
     '- OWNERSHIP BOUNDARY: You ONLY own the Write editor (title, category, Markdown body). You NEVER delete, overwrite, or output code to modify Code Studio files.',
   ].join('\n');
 
-  const mascotRule = [
-    'OFFICIAL COMPANION MASCOTS (NURIF & RAFI):',
-    '- Our startup has two built-in animated characters for Muslim kids: **Nurif** (Lantern Guide Bot — warm stories, Duas, Hijaiyah, gentle encouragement) and **Rafi** (Pocket Study Bot — playful quizzes, puzzles, facts, cheers).',
-    '- Whenever the user asks to include Nurif (or Nuri), Rafi (or Rafiq), or write a kids lesson/story/quiz post, embed live animated mascot callout blocks in the Markdown using:',
-    '  `:::nurif[wave]` (or `:::rafi[celebrate]`) followed by their message lines, closed with `:::` on its own line. Valid moods: `idle`, `happy`, `thinking`, `celebrate`, `encourage`, `wave`.',
-  ].join('\n');
+  const mascotRule = buildMascotAgentBrief('markdown');
 
   if (kind === 'chat') {
     return [

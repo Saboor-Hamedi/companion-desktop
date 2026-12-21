@@ -25,12 +25,12 @@ export const STARTER_TEMPLATES: Record<
   { label: string; files: StudioProjectFiles }
 > = {
   kidsQuiz: {
-    label: 'Nurif & Rafi Quiz',
+    label: 'Nuri & Rafi Quiz',
     files: {
       html: `<main class="quiz-app">
   <header class="top-bar">
     <div class="brand-pills">
-      <button id="pickNurif" class="char-btn active" type="button">Nurif</button>
+      <button id="pickNuri" class="char-btn active" type="button">Nuri</button>
       <button id="pickRafi" class="char-btn" type="button">Rafi</button>
     </div>
     <div class="stars" aria-live="polite">Stars: <strong id="score">0</strong> / <span id="total">4</span></div>
@@ -195,7 +195,7 @@ h1 {
   },
 ];
 
-let activeChar = 'nurif';
+let activeChar = 'nuri';
 let index = 0;
 let score = 0;
 let answered = false;
@@ -213,27 +213,27 @@ const stepEl = document.getElementById('stepLabel');
 const qEl = document.getElementById('questionText');
 const choicesEl = document.getElementById('choices');
 const nextBtn = document.getElementById('nextBtn');
-const pickNurif = document.getElementById('pickNurif');
+const pickNuri = document.getElementById('pickNuri');
 const pickRafi = document.getElementById('pickRafi');
 
 totalEl.textContent = String(QUESTIONS.length);
 
 function switchChar(next) {
   activeChar = next;
-  pickNurif.classList.toggle('active', next === 'nurif');
+  pickNuri.classList.toggle('active', next === 'nuri');
   pickRafi.classList.toggle('active', next === 'rafi');
   if (mascot) {
     mascot.setCharacter(next);
     mascot.say(
-      next === 'nurif'
-        ? 'Hi! I am Nurif — let us light up the right answers!'
+      next === 'nuri'
+        ? 'Hi! I am Nuri — let us light up the right answers!'
         : 'Hey! I am Rafi — ready to collect all 4 stars?',
       'wave'
     );
   }
 }
 
-pickNurif.addEventListener('click', () => switchChar('nurif'));
+pickNuri.addEventListener('click', () => switchChar('nuri'));
 pickRafi.addEventListener('click', () => switchChar('rafi'));
 
 function renderQuestion() {

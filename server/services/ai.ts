@@ -11,6 +11,7 @@ import {
 } from '../config/env.ts';
 import { invokeSupabaseEdgeFunction } from '../db/supabase.ts';
 import { resolveDeepSeekApiConfig } from '../../src/utils/aiModels.ts';
+import { buildMascotAgentBrief } from '../../src/utils/mascots.ts';
 import type { AIMode } from '../../src/types/index.ts';
 export {
   runCodeStudioAgent as generateInteractiveCode,
@@ -136,8 +137,9 @@ function buildSystemPrompt(mode: AIMode): string {
     'Only cite Companion posts supplied in ARCHIVE CONTEXT; if none apply, say so plainly.',
     'Be concise: lead with the answer, stay under ~180 words unless asked for depth.',
     'Use clean Markdown.',
+    buildMascotAgentBrief('tutor'),
     `Mode: ${mode}. ${MODE_INSTRUCTIONS[mode]}`,
-  ].join(' ');
+  ].join('\n');
 }
 
 function buildUserPrompt(params: {
@@ -417,7 +419,7 @@ export async function generateArticleDraft(params: {
     thinking: { type: genModelCfg.thinking },
     reasoningEffort: genModelCfg.reasoningEffort,
     systemPrompt:
-      'You are an expert editorial agent for Companion with read, write, update, and clear awareness. Return structured JSON with a crisp headline ("title"), rich Markdown body ("content" with clear subheadings, clean paragraphs, and 2-3 relevant hashtags at the end), a "category" strictly from ["Study Notes", "Discussion", "Question", "Resources", "Tips"], and 3 hashtag "tags". If a CURRENT DRAFT or CODE STUDIO PROJECT is provided, use that full context accurately. Write in the same language as the prompt. Return ONLY valid JSON.',
+      `You are an expert editorial agent for Companion with read, write, update, and clear awareness. Return structured JSON with a crisp headline ("title"), rich Markdown body ("content" with clear subheadings, clean paragraphs, and 2-3 relevant hashtags at the end), a "category" strictly from ["Study Notes", "Discussion", "Question", "Resources", "Tips"], and 3 hashtag "tags". If a CURRENT DRAFT or CODE STUDIO PROJECT is provided, use that full context accurately. Write in the same language as the prompt.\n\n${buildMascotAgentBrief('markdown')}\n\nReturn ONLY valid JSON.`,
   });
 
   if (!data.title || !data.content) {

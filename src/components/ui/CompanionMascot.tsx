@@ -1,6 +1,6 @@
 /**
  * @file src/components/ui/CompanionMascot.tsx
- * Reusable React components for **Nurif** (Lantern Guide Bot) and **Rafi**
+ * Reusable React components for **Nuri** (Lantern Guide Bot) and **Rafi**
  * (Pocket Study Bot): standalone animated avatar (`CompanionMascot`) and
  * editorial kid-friendly callout block (`MascotCallout`) for lessons & posts.
  * Modularization rule: keep every source file strictly <= 700 lines.
@@ -22,7 +22,7 @@ export interface CompanionMascotProps {
   className?: string;
 }
 
-/** Renders animated vector SVG for Nurif or Rafi at any size. */
+/** Renders animated vector SVG for Nuri or Rafi at any size. */
 export function CompanionMascot({
   character,
   mood = 'idle',
@@ -53,7 +53,7 @@ export interface MascotCalloutProps {
 
 /**
  * Editorial companion callout rendered inside Markdown lessons, stories, and
- * quizzes via `:::nurif[wave] ... :::` or `:::rafi[celebrate] ... :::`.
+ * quizzes via `:::nuri[wave] ... :::` or `:::rafi[celebrate] ... :::`.
  */
 export function MascotCallout({ character, mood = 'happy', children }: MascotCalloutProps) {
   const profile = MASCOT_PROFILES[character];

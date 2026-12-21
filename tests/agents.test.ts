@@ -7,6 +7,7 @@ import {
 } from '../server/services/agentContextUtils.ts';
 import {
   buildCompactDiff,
+  buildSystemPrompt,
   classifyTask,
   formatFriendlyAiError,
 } from '../server/services/codeAgentSupport.ts';
@@ -26,6 +27,7 @@ import {
   STARTER_TEMPLATES,
 } from '../src/utils/codeCompiler.ts';
 import {
+  buildMascotAgentBrief,
   renderMascotSvg,
   resolveMascotId,
   resolveMascotMood,
@@ -168,26 +170,36 @@ describe('Code Studio Diff & Intent Classification', () => {
     );
   });
 
-  it('resolves Nurif & Rafi mascot IDs/moods and injects/strips window.CompanionMascots in HTML5 builds', () => {
-    assert.equal(resolveMascotId('Nurif'), 'nurif');
-    assert.equal(resolveMascotId('nuri'), 'nurif');
+  it('resolves Nuri (with Nurif alias) & Rafi mascot IDs/moods, injects runtime, and teaches agents about both', () => {
+    assert.equal(resolveMascotId('Nuri'), 'nuri');
+    assert.equal(resolveMascotId('Nurif'), 'nuri');
+    assert.equal(resolveMascotId('noor'), 'nuri');
     assert.equal(resolveMascotId('Rafi'), 'rafi');
     assert.equal(resolveMascotId('rafiq'), 'rafi');
     assert.equal(resolveMascotMood('salam'), 'wave');
     assert.equal(resolveMascotMood('correct'), 'celebrate');
     assert.equal(resolveMascotMood('wrong'), 'encourage');
 
-    const nurifSvg = renderMascotSvg('nurif', 'celebrate', { size: 80 });
+    const nuriSvg = renderMascotSvg('nuri', 'celebrate', { size: 80 });
     const rafiSvg = renderMascotSvg('rafi', 'wave', { size: 80 });
-    assert.match(nurifSvg, /Nurif the Lantern Bot/);
+    assert.match(nuriSvg, /Nuri the Lantern Bot/);
     assert.match(rafiSvg, /Rafi the Pocket Study Bot/);
 
     const compiled = compileProjectToHtml(STARTER_TEMPLATES.kidsQuiz.files, {
-      title: 'Nurif & Rafi Quiz',
+      title: 'Nuri & Rafi Quiz',
     });
     assert.match(compiled, /window\.CompanionMascots=/);
     const extracted = extractProjectFromHtml(compiled);
     assert.doesNotMatch(extracted.js, /window\.CompanionMascots=/);
     assert.match(extracted.js, /window\.CompanionMascots\.mount/);
+
+    // Verify Code Studio Agent understands both Nuri and Rafi in ALL modes (including chat & build)
+    const chatPrompt = buildSystemPrompt('chat', false);
+    const buildPrompt = buildSystemPrompt('build', false);
+    assert.match(chatPrompt, /Nuri/);
+    assert.match(chatPrompt, /Rafi/);
+    assert.match(buildPrompt, /window\.CompanionMascots/);
+    assert.match(buildMascotAgentBrief('markdown'), /:::nuri\[wave\]/);
+    assert.match(buildMascotAgentBrief('markdown'), /:::rafi\[celebrate\]/);
   });
 });
