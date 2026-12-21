@@ -1,16 +1,17 @@
 /**
  * @file server/services/codeAgent.ts
- * Streaming Code Studio & Game Engine AI Agent powered by the Vercel AI SDK
- * (`ai` + `@ai-sdk/openai`) talking directly to DeepSeek via `.env`.
- * Supports dedicated `'debug'` root-cause analysis & repair mode with exact
- * V8 `vm.Script` syntax diagnostics, numbered failing-line context, `<analysis>`
- * streaming, surgical `<edit>` patches, auto-continuation, and auto-verification.
+ * Streaming Code Studio & Game Engine AI Agent powered exclusively via the
+ * Supabase Edge Function (`companion-deepseek-ai`). Supports dedicated `'debug'`
+ * root-cause analysis & repair mode with exact V8 `vm.Script` syntax diagnostics,
+ * numbered failing-line context, `<analysis>` streaming, surgical `<edit>`
+ * patches, auto-continuation, and auto-verification.
  * Modularization rule: keep every source file strictly <= 700 lines.
  */
-import { createOpenAI } from '@ai-sdk/openai';
-import { streamText } from 'ai';
-import { getDeepSeekDirectConfig } from '../config/env.ts';
 import type { StudioProjectFiles } from '../../src/types/index.ts';
+import {
+  isEdgeDeepSeekConfigured,
+  streamEdgeDeepSeekChat,
+} from './edgeDeepSeek.ts';
 import {
   buildAgentErrorReport,
   diagnoseStudioProject,
@@ -68,9 +69,8 @@ export async function streamCodeStudioAgent(
   onEvent: (event: CodeAgentStreamEvent) => void,
   abortSignal?: AbortSignal
 ): Promise<CodeAgentResult> {
-  const direct = getDeepSeekDirectConfig();
-  if (!direct.configured) {
-    throw new Error(formatFriendlyAiError('DEEPSEEK_API_KEY not configured'));
+  if (!isEdgeDeepSeekConfigured()) {
+    throw new Error(formatFriendlyAiError('Supabase Edge Function not configured'));
   }
 
   const baseFiles: StudioProjectFiles = {
@@ -96,7 +96,8 @@ export async function streamCodeStudioAgent(
   const hasAnyErrors =
     runtimeErrors.length > 0 || mergedDiagnostics.some((d) => d.severity === 'error');
   const kind = classifyTask(params, hasExisting, hasAnyErrors);
-  const activeModel = resolveAgentModelName(direct.model, kind, params.model);
+  const activeModel = resolveAgentModelName('deepseek-chat', kind, params.model);
+  const edgeModelOverride = params.model && params.model !== 'auto' ? params.model : undefined;
 
   let workingFiles: StudioProjectFiles = { ...baseFiles };
   let allowFullFileWrites = true;
@@ -107,14 +108,8 @@ export async function streamCodeStudioAgent(
   let planStreamed = false;
   let planEnded = false;
   const changes: AgentChangeDiff[] = [];
-  let capturedError: unknown = null;
   let lastFinishReason = '';
   let totalUsage: CodeAgentUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
-
-  const provider = createOpenAI({
-    apiKey: direct.apiKey,
-    baseURL: direct.apiBaseUrl,
-  });
 
   const parser = new CodeStreamParser({
     onTitle: (t) => {
@@ -231,46 +226,33 @@ export async function streamCodeStudioAgent(
     maxOutputTokens: number,
     temperature: number
   ) => {
-    const stream = streamText({
-      model: provider.chat(activeModel),
-      system,
-      messages,
-      temperature,
-      maxOutputTokens,
-      abortSignal,
-      onError: ({ error }) => {
-        capturedError = error;
+    const passResult = await streamEdgeDeepSeekChat(
+      {
+        system,
+        messages,
+        model: edgeModelOverride,
+        temperature,
+        maxOutputTokens,
+        abortSignal,
       },
-    });
-
-    for await (const part of stream.fullStream) {
-      if (part.type === 'reasoning-delta') {
-        const rText = 'text' in part && typeof part.text === 'string' ? part.text : '';
-        if (rText) {
+      {
+        onReasoningDelta: (rText) => {
           onEvent({ type: 'status', label: 'Reasoning…' });
           onEvent({ type: 'reasoning_delta', delta: rText });
-        }
-      } else if (part.type === 'text-delta') {
-        rawOutputTail = (rawOutputTail + part.text).slice(-1800);
-        parser.push(part.text);
-      } else if (part.type === 'finish') {
-        lastFinishReason = String(part.finishReason || '');
-      } else if (part.type === 'error') {
-        capturedError = part.error;
-        throw new Error(formatFriendlyAiError(part.error, activeModel));
+        },
+        onTextDelta: (delta) => {
+          rawOutputTail = (rawOutputTail + delta).slice(-1800);
+          parser.push(delta);
+        },
       }
-    }
+    );
 
-    try {
-      const u = await stream.usage;
-      totalUsage = {
-        inputTokens: totalUsage.inputTokens + (u.inputTokens || 0),
-        outputTokens: totalUsage.outputTokens + (u.outputTokens || 0),
-        totalTokens: totalUsage.totalTokens + (u.totalTokens || (u.inputTokens || 0) + (u.outputTokens || 0)),
-      };
-    } catch {
-      // Usage optional on some compatible providers
-    }
+    lastFinishReason = passResult.finishReason || lastFinishReason;
+    totalUsage = {
+      inputTokens: totalUsage.inputTokens + passResult.usage.inputTokens,
+      outputTokens: totalUsage.outputTokens + passResult.usage.outputTokens,
+      totalTokens: totalUsage.totalTokens + passResult.usage.totalTokens,
+    };
   };
 
   const maxBudget = resolveTaskTokenBudget(kind, activeModel);
@@ -380,10 +362,6 @@ export async function streamCodeStudioAgent(
     }
   }
 
-  if (capturedError && !summaryText.trim() && toolLog.length === 0) {
-    throw new Error(formatFriendlyAiError(capturedError, activeModel));
-  }
-
   let changed =
     workingFiles.html !== baseFiles.html ||
     workingFiles.css !== baseFiles.css ||
@@ -473,7 +451,7 @@ export async function streamCodeStudioAgent(
       );
     }
     throw new Error(
-      `The AI model ("${activeModel}") returned an empty response. Check DEEPSEEK_MODEL and your API balance in .env.`
+      `The Supabase Edge AI model ("${activeModel}") returned an empty response. Verify your companion-deepseek-ai Edge Function and DeepSeek balance.`
     );
   }
 

@@ -67,27 +67,9 @@ export function useSupabaseEdgeFunctions(): boolean {
   return process.env.USE_SUPABASE_EDGE_FUNCTIONS !== 'false';
 }
 
-/** Direct DeepSeek API config from `.env` used by Code Studio (games & interactive apps). */
-export function getDeepSeekDirectConfig() {
-  const apiKey = (process.env.DEEPSEEK_API_KEY || '').trim();
-  const model = (process.env.DEEPSEEK_MODEL || 'deepseek-chat').trim();
-  const rawBase = (process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com/v1')
-    .trim()
-    .replace(/\/+$/, '');
-  const apiBaseUrl = rawBase.replace(/\/chat\/completions$/i, '');
-  const baseUrl = `${apiBaseUrl}/chat/completions`;
-  return {
-    apiKey,
-    model,
-    apiBaseUrl,
-    baseUrl,
-    configured: Boolean(apiKey),
-  };
-}
-
-/** Companion AI is DeepSeek-powered (direct API key or Supabase Edge Function). */
+/** Companion AI is powered exclusively via the Supabase Edge Function (`companion-deepseek-ai`). */
 export function isAiConfigured(): boolean {
-  return getDeepSeekDirectConfig().configured || (isSupabaseConfigured() && useSupabaseEdgeFunctions());
+  return isSupabaseConfigured() && useSupabaseEdgeFunctions();
 }
 
 export function getAppBaseUrl(reqHost?: string, protocol = 'https'): string {

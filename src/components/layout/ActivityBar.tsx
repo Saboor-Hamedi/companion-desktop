@@ -23,6 +23,7 @@ import './activitybar.css';
 
 interface ActivityBarProps {
   activeRoute: NavRoute;
+  composerOpen?: boolean;
   onNavigate: (route: NavRoute) => void;
   onOpenComposer: () => void;
   feedCategory: string;
@@ -95,6 +96,7 @@ function ActivityButton({
  */
 export function ActivityBar({
   activeRoute,
+  composerOpen = false,
   onNavigate,
   onOpenComposer,
   feedCategory,
@@ -135,9 +137,9 @@ export function ActivityBar({
           type="button"
           onClick={() => onNavigate('profile')}
           className="activity-btn"
-          data-active={activeRoute === 'profile'}
+          data-active={!composerOpen && activeRoute === 'profile'}
           aria-label={user ? `${user.fullName} — Profile & Library` : 'Profile & Library'}
-          aria-current={activeRoute === 'profile' ? 'page' : undefined}
+          aria-current={!composerOpen && activeRoute === 'profile' ? 'page' : undefined}
           title={user ? `${user.fullName} — Profile & Library` : 'Profile & Library'}
         >
           {user?.avatarUrl ? (
@@ -164,7 +166,7 @@ export function ActivityBar({
             key={item.id}
             label={item.label}
             icon={item.icon}
-            active={activeRoute === item.id}
+            active={!composerOpen && activeRoute === item.id}
             onClick={() => {
               if (item.id === 'feed') onFeedCategory('All');
               if (item.id === 'store') onStoreFilter('all');
@@ -183,10 +185,11 @@ export function ActivityBar({
               key={item.id}
               label={item.label}
               icon={item.icon}
-              active={feedCategory === item.id}
+              active={!composerOpen && feedCategory === item.id}
               onClick={() => {
-                onFeedCategory(feedCategory === item.id ? 'All' : item.id);
-                if (activeRoute !== 'feed') onNavigate('feed');
+                const nextCategory = !composerOpen && feedCategory === item.id ? 'All' : item.id;
+                onFeedCategory(nextCategory);
+                if (activeRoute !== 'feed' || composerOpen) onNavigate('feed');
               }}
               category
             />
@@ -199,10 +202,11 @@ export function ActivityBar({
               key={item.id}
               label={item.label}
               icon={item.icon}
-              active={storeFilter === item.id}
+              active={!composerOpen && storeFilter === item.id}
               onClick={() => {
-                onStoreFilter(storeFilter === item.id ? 'all' : item.id);
-                if (activeRoute !== 'store') onNavigate('store');
+                const nextFilter = !composerOpen && storeFilter === item.id ? 'all' : item.id;
+                onStoreFilter(nextFilter);
+                if (activeRoute !== 'store' || composerOpen) onNavigate('store');
               }}
               category
             />
@@ -217,7 +221,7 @@ export function ActivityBar({
           <ActivityButton
             label="Publish a product"
             icon={Plus}
-            active={false}
+            active={composerOpen}
             onClick={onOpenComposer}
           />
         )}
@@ -225,14 +229,14 @@ export function ActivityBar({
           <ActivityButton
             label="Settings & Administration"
             icon={Settings}
-            active={activeRoute === 'settings'}
+            active={!composerOpen && activeRoute === 'settings'}
             onClick={() => onNavigate('settings')}
           />
         ) : (
           <ActivityButton
             label="Sign in"
             icon={LogIn}
-            active={activeRoute === 'auth'}
+            active={!composerOpen && activeRoute === 'auth'}
             onClick={() => onNavigate('auth')}
           />
         )}
@@ -240,7 +244,7 @@ export function ActivityBar({
           <ActivityButton
             label="AI Reading Tutor"
             icon={Sparkles}
-            active={activeRoute === 'ai'}
+            active={!composerOpen && activeRoute === 'ai'}
             onClick={() => onNavigate('ai')}
           />
         )}

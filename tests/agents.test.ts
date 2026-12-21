@@ -8,6 +8,7 @@ import {
 import {
   buildCompactDiff,
   classifyTask,
+  formatFriendlyAiError,
 } from '../server/services/codeAgentSupport.ts';
 import {
   extractUrlsFromText,
@@ -17,6 +18,7 @@ import {
   normalizeDeepSeekModelId,
   parseExplicitDeepSeekModel,
 } from '../src/utils/aiModels.ts';
+import { hasDraftContent } from '../src/utils/studioDrafts.ts';
 
 describe('Web Scraper URL Extraction & SSRF Protection', () => {
   it('extracts up to 2 unique clean HTTP(S) URLs from text', () => {
@@ -107,5 +109,26 @@ describe('Code Studio Diff & Intent Classification', () => {
     assert.equal(classifyTask({ prompt: 'Change the background color to navy' }, true, true), 'edit');
     assert.equal(classifyTask({ prompt: 'Fix the crash when clicking start' }, true, true), 'debug');
     assert.equal(classifyTask({ prompt: 'Build a Pong game', mode: 'build' }, true, true), 'build');
+  });
+
+  it('points AI auth/config errors to Supabase Edge Function instead of .env DEEPSEEK_API_KEY', () => {
+    const msg = formatFriendlyAiError('401 unauthorized from edge function');
+    assert.match(msg, /Supabase Edge Function/i);
+    assert.doesNotMatch(msg, /\.env/);
+  });
+
+  it('detects meaningful Studio draft content across title, writing, and Code Studio files', () => {
+    assert.equal(
+      hasDraftContent({ title: '', content: '', studioFiles: { html: '', css: '', js: '' } }),
+      false
+    );
+    assert.equal(
+      hasDraftContent({ title: 'Draft Title', content: '', studioFiles: { html: '', css: '', js: '' } }),
+      true
+    );
+    assert.equal(
+      hasDraftContent({ title: '', content: '', studioFiles: { html: '<canvas></canvas>', css: '', js: '' } }),
+      true
+    );
   });
 });

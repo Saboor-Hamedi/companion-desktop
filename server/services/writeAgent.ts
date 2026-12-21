@@ -1,15 +1,16 @@
 /**
  * @file server/services/writeAgent.ts
- * Token-efficient single-pass streaming Writing Agent powered by the Vercel AI
- * SDK (`ai` + `@ai-sdk/openai`). Understands full post draft + Code Studio
- * context, obeys any requested language(s) strictly (Bahasa, Arabic, English,
- * bilingual, etc. — never forcing Persian), supports conversational Q&A,
- * surgical `<edit>` updates, `<clear/>`, and live streaming into the Write editor.
+ * Token-efficient single-pass streaming Writing Agent powered exclusively via
+ * the Supabase Edge Function (`companion-deepseek-ai`). Understands full post
+ * draft + Code Studio context, obeys any requested language(s) strictly,
+ * supports conversational Q&A, surgical `<edit>` updates, `<clear/>`, and live
+ * streaming into the Write editor.
  * Modularization rule: keep every source file strictly <= 700 lines.
  */
-import { createOpenAI } from '@ai-sdk/openai';
-import { streamText } from 'ai';
-import { getDeepSeekDirectConfig } from '../config/env.ts';
+import {
+  isEdgeDeepSeekConfigured,
+  streamEdgeDeepSeekChat,
+} from './edgeDeepSeek.ts';
 import {
   CLEAR_DRAFT_COMMAND_RE,
   EDIT_REPLACE_TAG_RE,
@@ -235,9 +236,8 @@ export async function streamWriteAgent(
     return cleared;
   }
 
-  const direct = getDeepSeekDirectConfig();
-  if (!direct.configured) {
-    throw new Error(formatFriendlyAiError('DEEPSEEK_API_KEY not configured'));
+  if (!isEdgeDeepSeekConfigured()) {
+    throw new Error(formatFriendlyAiError('Supabase Edge Function not configured'));
   }
 
   const baseTitle = params.currentTitle || '';
@@ -245,7 +245,8 @@ export async function streamWriteAgent(
   const hasDraft = Boolean(baseTitle.trim() || baseContent.trim());
   const tone = (params.tone || 'Professional').trim();
   const kind = classifyWriteTask(params.prompt, hasDraft);
-  const activeModel = resolveAgentModelName(direct.model, kind, params.model);
+  const activeModel = resolveAgentModelName('deepseek-chat', kind, params.model);
+  const edgeModelOverride = params.model && params.model !== 'auto' ? params.model : undefined;
 
   let workingTitle = baseTitle;
   let workingContent = baseContent;
@@ -256,14 +257,8 @@ export async function streamWriteAgent(
   const tools: string[] = [];
   const changes: AgentChangeDiff[] = [];
   const failedEdits: Array<{ search: string; replace: string }> = [];
-  let capturedError: unknown = null;
   let lastFinishReason = '';
   let usage: CodeAgentUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
-
-  const provider = createOpenAI({
-    apiKey: direct.apiKey,
-    baseURL: direct.apiBaseUrl,
-  });
 
   // Stateful tag parser for <plan>, <title>, <category>, <content>, <edit>, <clear/>, <summary>
   let buffer = '';
@@ -479,48 +474,34 @@ export async function streamWriteAgent(
     maxOutputTokens: number,
     temperature: number
   ) => {
-    const stream = streamText({
-      model: provider.chat(activeModel),
-      system,
-      messages,
-      temperature,
-      maxOutputTokens,
-      abortSignal,
-      onError: ({ error }) => {
-        capturedError = error;
+    const passResult = await streamEdgeDeepSeekChat(
+      {
+        system,
+        messages,
+        model: edgeModelOverride,
+        temperature,
+        maxOutputTokens,
+        abortSignal,
       },
-    });
-
-    for await (const part of stream.fullStream) {
-      if (part.type === 'reasoning-delta') {
-        const rText = 'text' in part && typeof part.text === 'string' ? part.text : '';
-        if (rText) {
+      {
+        onReasoningDelta: (rText) => {
           onEvent({ type: 'status', label: 'Reasoning…' });
           onEvent({ type: 'reasoning_delta', delta: rText });
-        }
-      } else if (part.type === 'text-delta') {
-        rawOutputTail = (rawOutputTail + part.text).slice(-1800);
-        buffer += part.text;
-        drain(false);
-      } else if (part.type === 'finish') {
-        lastFinishReason = String(part.finishReason || '');
-      } else if (part.type === 'error') {
-        capturedError = part.error;
-        throw new Error(formatFriendlyAiError(part.error, activeModel));
+        },
+        onTextDelta: (delta) => {
+          rawOutputTail = (rawOutputTail + delta).slice(-1800);
+          buffer += delta;
+          drain(false);
+        },
       }
-    }
+    );
 
-    try {
-      const u = await stream.usage;
-      usage = {
-        inputTokens: usage.inputTokens + (u.inputTokens || 0),
-        outputTokens: usage.outputTokens + (u.outputTokens || 0),
-        totalTokens:
-          usage.totalTokens + (u.totalTokens || (u.inputTokens || 0) + (u.outputTokens || 0)),
-      };
-    } catch {
-      // Usage optional
-    }
+    lastFinishReason = passResult.finishReason || lastFinishReason;
+    usage = {
+      inputTokens: usage.inputTokens + passResult.usage.inputTokens,
+      outputTokens: usage.outputTokens + passResult.usage.outputTokens,
+      totalTokens: usage.totalTokens + passResult.usage.totalTokens,
+    };
   };
 
   const maxBudget = resolveWriteTokenBudget(kind, activeModel);
@@ -594,17 +575,15 @@ export async function streamWriteAgent(
     }
   }
 
-  if (capturedError && !summaryText.trim() && tools.length === 0) {
-    throw new Error(formatFriendlyAiError(capturedError, activeModel));
-  }
-
   const changed = workingTitle !== baseTitle || workingContent !== baseContent;
   const trimmedSummary = summaryText.trim();
   if (!trimmedSummary && !changed) {
     if (lastFinishReason === 'length') {
       throw new Error('The response hit the output token limit before finishing. Try a shorter request.');
     }
-    throw new Error(`The AI model ("${activeModel}") returned an empty response. Check your .env API key and balance.`);
+    throw new Error(
+      `The Supabase Edge AI model ("${activeModel}") returned an empty response. Verify your companion-deepseek-ai Edge Function and DeepSeek balance.`
+    );
   }
 
   const fallbackWriteSummary =

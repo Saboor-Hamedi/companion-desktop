@@ -104,6 +104,7 @@ function CompanionShell() {
 
   const [composerOpen, setComposerOpen] = useState(false);
   const [editingPost, setEditingPost] = useState<Post | null>(null);
+  const composerExitHandlerRef = useRef<(() => void) | null>(null);
   const [paypalPost, setPaypalPost] = useState<Post | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [pendingUpdate, setPendingUpdate] = useState<PendingDesktopUpdate | null>(null);
@@ -264,22 +265,41 @@ function CompanionShell() {
     }
   }, [notify]);
 
-  // Logout must close privileged surfaces: settings and the admin-only AI
-  // Tutor both fall back to the feed when the session ends.
+  // Logout must close privileged surfaces: settings, studio composer, and the admin-only AI
+  // Tutor all fall back to the feed when the session ends.
   useEffect(() => {
-    if (!user && (route === 'settings' || route === 'ai')) {
-      setSelectedPost(null);
-      setRoute('feed');
+    if (!user && (route === 'settings' || route === 'ai' || composerOpen)) {
+      if (composerOpen) {
+        composerExitHandlerRef.current?.();
+        setComposerOpen(false);
+        setEditingPost(null);
+      }
+      if (route === 'settings' || route === 'ai') {
+        setSelectedPost(null);
+        setRoute('feed');
+      }
     }
-  }, [route, user]);
+  }, [composerOpen, route, user]);
+
+  const registerComposerExitHandler = useCallback((handler: (() => void) | null) => {
+    composerExitHandlerRef.current = handler;
+  }, []);
 
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
   const scrollToTop = useCallback(() => {
     scrollViewportRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  const closeComposerWithDraftSave = useCallback(() => {
+    if (!composerOpen) return;
+    composerExitHandlerRef.current?.();
+    setComposerOpen(false);
+    setEditingPost(null);
+  }, [composerOpen]);
+
   const navigate = useCallback(
     (nextRoute: NavRoute) => {
+      closeComposerWithDraftSave();
       if (nextRoute === 'settings' && !user) {
         setSelectedPost(null);
         setRoute('auth');
@@ -297,7 +317,7 @@ function CompanionShell() {
       setRoute(nextRoute);
       scrollToTop();
     },
-    [scrollToTop, user]
+    [closeComposerWithDraftSave, scrollToTop, user]
   );
 
   const cycleTheme = useCallback(() => {
@@ -305,17 +325,29 @@ function CompanionShell() {
     setThemeMode(THEME_CYCLE[nextIdx]);
   }, [mode, setThemeMode]);
 
-  const handleFeedCategory = useCallback((category: string) => {
-    setSelectedPost(null);
-    setActiveCategory(category);
-  }, []);
+  const handleFeedCategory = useCallback(
+    (category: string) => {
+      closeComposerWithDraftSave();
+      setSelectedPost(null);
+      setActiveCategory(category);
+    },
+    [closeComposerWithDraftSave]
+  );
 
-  const handleStoreFilter = useCallback((filter: StoreFilter) => {
-    setSelectedPost(null);
-    setStoreFilter(filter);
-  }, []);
+  const handleStoreFilter = useCallback(
+    (filter: StoreFilter) => {
+      closeComposerWithDraftSave();
+      setSelectedPost(null);
+      setStoreFilter(filter);
+    },
+    [closeComposerWithDraftSave]
+  );
 
-  const sectionLabel = selectedPost
+  const sectionLabel = composerOpen
+    ? editingPost
+      ? 'Edit Studio'
+      : 'Publish Studio'
+    : selectedPost
     ? 'Reading'
     : route === 'store'
     ? 'Store'
@@ -332,6 +364,7 @@ function CompanionShell() {
     : 'Feed';
 
   const openComposerIfAllowed = useCallback(() => {
+    if (composerOpen) return;
     if (canManagePosts(user)) {
       setEditingPost(null);
       setComposerOpen(true);
@@ -344,7 +377,7 @@ function CompanionShell() {
         'info'
       );
     }
-  }, [navigate, notify, user]);
+  }, [composerOpen, navigate, notify, user]);
 
   // Suppress the native Tauri/WebView2 right-click context menu on app chrome
   // and surfaces. On production Desktop, always suppress it so WebView2's
@@ -478,6 +511,7 @@ function CompanionShell() {
   }, [cycleTheme, handleCheckForUpdates, navigate, openComposerIfAllowed]);
 
   const openPost = async (post: Post) => {
+    closeComposerWithDraftSave();
     const offlineCopy = getOfflinePost(post.id);
     setSelectedPost(offlineCopy && !offlineCopy.isPreview ? offlineCopy : post);
     // Detail view is shared by the feed and the store; keep the user in the
@@ -498,6 +532,7 @@ function CompanionShell() {
   };
 
   const openPostById = async (postId: string) => {
+    closeComposerWithDraftSave();
     const offlineCopy = getOfflinePost(postId);
     try {
       const post = await api.getPost(postId);
@@ -667,6 +702,7 @@ function CompanionShell() {
       <div className="flex min-h-0 flex-1 overflow-hidden md:ml-[var(--activitybar-w)]">
         <ActivityBar
           activeRoute={route}
+          composerOpen={composerOpen}
           onNavigate={navigate}
           onOpenComposer={openComposerIfAllowed}
           feedCategory={activeCategory}
@@ -833,10 +869,7 @@ function CompanionShell() {
         <BottomBar
           activeRoute={route}
           onNavigate={navigate}
-          onOpenComposer={() => {
-            setEditingPost(null);
-            setComposerOpen(true);
-          }}
+          onOpenComposer={openComposerIfAllowed}
         />
       )}
 
@@ -860,6 +893,7 @@ function CompanionShell() {
           <PostCreatorModal
             open={composerOpen}
             initialPost={editingPost}
+            registerExitHandler={registerComposerExitHandler}
             onClose={() => {
               setComposerOpen(false);
               setEditingPost(null);

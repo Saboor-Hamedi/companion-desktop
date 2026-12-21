@@ -1,18 +1,14 @@
 // Supabase Edge Function: companion-deepseek-ai
 //
-// Deno runtime. Handles Companion's AI workloads with DeepSeek:
-//   { action: "chat",     message, mode, history, systemPrompt, prompt, context }
-//   { action: "code",     prompt, history, systemPrompt, temperature, maxTokens }
-//   { action: "generate", prompt, tone, systemPrompt }
-//
-// The server (server/services/ai.ts) sends turn-by-turn prompts and a
-// retrieved RAG context of public posts so answers cite real Companion links.
-// Responses: chat -> { answer, followUps? }; generate -> { title, content, category, tags }.
+// Deno runtime. Handles ALL Companion AI workloads via DeepSeek:
+//   { action: "chat",     message, mode, model?, history, systemPrompt, prompt, context }
+//   { action: "code",     stream?, responseFormat?, model?, messages?, prompt, history, systemPrompt, temperature, maxTokens }
+//   { action: "generate", prompt, tone, model?, systemPrompt }
 //
 // Deploy:
-//   supabase functions deploy companion-deepseek-ai --project-ref <ref>
+//   npx supabase functions deploy companion-deepseek-ai --project-ref <ref>
 // Required secrets:
-//   supabase secrets set DEEPSEEK_API_KEY=sk-... [DEEPSEEK_MODEL=deepseek-chat]
+//   npx supabase secrets set DEEPSEEK_API_KEY=sk-... DEEPSEEK_MODEL=deepseek-chat
 
 const DEEPSEEK_URL = 'https://api.deepseek.com/chat/completions';
 const DEFAULT_MODEL = 'deepseek-chat';
@@ -30,12 +26,17 @@ interface ChatPayload {
   message?: string;
   mode?: string;
   model?: string;
+  stream?: boolean;
+  responseFormat?: 'json' | 'text';
+  messages?: ChatMessage[];
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   systemPrompt?: string;
   prompt?: string;
   maxTokens?: number;
   temperature?: number;
-  context?: { posts?: Array<{ id: string; title: string; category: string; url: string; snippet?: string }> };
+  context?: {
+    posts?: Array<{ id: string; title: string; category: string; url: string; snippet?: string }>;
+  };
 }
 
 interface GeneratePayload {
@@ -53,31 +54,80 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+function resolveDeepSeekModel(requestedModel?: string): string {
+  const clean = (requestedModel || '').trim();
+  if (clean === 'deepseek-chat' || clean === 'deepseek-reasoner') {
+    return clean;
+  }
+  return Deno.env.get('DEEPSEEK_MODEL') || DEFAULT_MODEL;
+}
+
+function resolveModelMaxCap(model: string): number {
+  const envCap = Number(Deno.env.get('DEEPSEEK_MAX_TOKENS'));
+  if (Number.isFinite(envCap) && envCap > 0) return envCap;
+  return model.includes('reasoner') || model.includes('flash') || model.includes('v4')
+    ? 32768
+    : 8192;
+}
+
+function buildMessagesFromPayload(payload: ChatPayload, fallbackSystem: string): ChatMessage[] {
+  if (Array.isArray(payload.messages) && payload.messages.length > 0) {
+    return payload.messages
+      .filter(
+        (m) =>
+          m &&
+          typeof m.content === 'string' &&
+          (m.role === 'system' || m.role === 'user' || m.role === 'assistant')
+      )
+      .map((m) => ({ role: m.role, content: m.content }));
+  }
+
+  const messages: ChatMessage[] = [
+    { role: 'system', content: payload.systemPrompt || fallbackSystem },
+  ];
+  for (const turn of (payload.history || []).slice(-10)) {
+    if (turn?.content && (turn.role === 'user' || turn.role === 'assistant')) {
+      messages.push({ role: turn.role, content: String(turn.content) });
+    }
+  }
+  const userContent = (payload.prompt || payload.message || '').trim();
+  if (userContent) {
+    messages.push({ role: 'user', content: userContent });
+  }
+  return messages;
+}
+
 async function callDeepSeek(
   messages: ChatMessage[],
   temperature: number,
   maxTokens?: number,
   requestedModel?: string,
-): Promise<string> {
+  useJsonObject = true
+): Promise<{
+  content: string;
+  reasoning?: string;
+  finishReason?: string;
+  usage?: Record<string, unknown>;
+}> {
   const apiKey = Deno.env.get('DEEPSEEK_API_KEY');
   if (!apiKey) {
-    throw new Error('DEEPSEEK_API_KEY is not configured for this Edge Function.');
+    throw new Error('DEEPSEEK_API_KEY is not configured in Supabase Edge Function secrets.');
   }
-  const cleanRequested = (requestedModel || '').trim();
-  const validatedOverride =
-    cleanRequested === 'deepseek-chat' || cleanRequested === 'deepseek-reasoner'
-      ? cleanRequested
-      : '';
-  const model = validatedOverride || Deno.env.get('DEEPSEEK_MODEL') || DEFAULT_MODEL;
-  // Respect DEEPSEEK_MAX_TOKENS env override; otherwise allow up to 32768 for
-  // reasoner/flash/v4 models and 8192 for legacy deepseek-chat.
-  const envCap = Number(Deno.env.get('DEEPSEEK_MAX_TOKENS'));
-  const modelMaxCap =
-    Number.isFinite(envCap) && envCap > 0
-      ? envCap
-      : model.includes('reasoner') || model.includes('flash') || model.includes('v4')
-      ? 32768
-      : 8192;
+  const model = resolveDeepSeekModel(requestedModel);
+  const modelMaxCap = resolveModelMaxCap(model);
+
+  const reqBody: Record<string, unknown> = {
+    model,
+    messages,
+    temperature,
+    stream: false,
+    ...(Number.isFinite(maxTokens) && Number(maxTokens) > 0
+      ? { max_tokens: Math.min(Number(maxTokens), modelMaxCap) }
+      : {}),
+  };
+  if (useJsonObject) {
+    reqBody.response_format = { type: 'json_object' };
+  }
 
   const res = await fetch(DEEPSEEK_URL, {
     method: 'POST',
@@ -85,16 +135,7 @@ async function callDeepSeek(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`,
     },
-    body: JSON.stringify({
-      model,
-      messages,
-      temperature,
-      stream: false,
-      ...(Number.isFinite(maxTokens) && Number(maxTokens) > 0
-        ? { max_tokens: Math.min(Number(maxTokens), modelMaxCap) }
-        : {}),
-      response_format: { type: 'json_object' },
-    }),
+    body: JSON.stringify(reqBody),
   });
 
   if (!res.ok) {
@@ -103,22 +144,84 @@ async function callDeepSeek(
   }
 
   const data = await res.json();
-  const content = data?.choices?.[0]?.message?.content;
+  const choice = data?.choices?.[0];
+  const content = choice?.message?.content;
   if (typeof content !== 'string' || !content.trim()) {
     throw new Error('DeepSeek returned an empty completion.');
   }
-  return content.trim();
+  return {
+    content: content.trim(),
+    reasoning:
+      typeof choice?.message?.reasoning_content === 'string'
+        ? choice.message.reasoning_content
+        : undefined,
+    finishReason: typeof choice?.finish_reason === 'string' ? choice.finish_reason : 'stop',
+    usage: data?.usage,
+  };
 }
 
-function parseJsonAnswer(raw: string): any {
+async function handleStream(payload: ChatPayload): Promise<Response> {
+  const apiKey = Deno.env.get('DEEPSEEK_API_KEY');
+  if (!apiKey) {
+    return json({ error: 'DEEPSEEK_API_KEY is not configured in Supabase Edge Function secrets.' }, 500);
+  }
+
+  const messages = buildMessagesFromPayload(
+    payload,
+    'You are the Companion Studio AI Agent.'
+  );
+  if (messages.length < 2) {
+    return json({ error: 'A prompt or message is required.' }, 400);
+  }
+
+  const model = resolveDeepSeekModel(payload.model);
+  const modelMaxCap = resolveModelMaxCap(model);
+  const temp =
+    typeof payload.temperature === 'number' && Number.isFinite(payload.temperature)
+      ? Math.max(0, Math.min(1.2, payload.temperature))
+      : 0.25;
+
+  const upstream = await fetch(DEEPSEEK_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      messages,
+      temperature: temp,
+      stream: true,
+      stream_options: { include_usage: true },
+      ...(Number.isFinite(payload.maxTokens) && Number(payload.maxTokens) > 0
+        ? { max_tokens: Math.min(Number(payload.maxTokens), modelMaxCap) }
+        : {}),
+    }),
+  });
+
+  if (!upstream.ok || !upstream.body) {
+    const detail = await upstream.text();
+    return json({ error: `DeepSeek API error ${upstream.status}: ${detail.slice(0, 400)}` }, 502);
+  }
+
+  return new Response(upstream.body, {
+    status: 200,
+    headers: {
+      ...CORS_HEADERS,
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+    },
+  });
+}
+
+function parseJsonAnswer(raw: string): Record<string, unknown> | null {
   try {
-    return JSON.parse(raw);
+    return JSON.parse(raw) as Record<string, unknown>;
   } catch {
-    // Model occasionally wraps JSON in prose or fenced blocks; recover the object.
     const fenced = raw.match(/\{[\s\S]*\}/);
     if (fenced) {
       try {
-        return JSON.parse(fenced[0]);
+        return JSON.parse(fenced[0]) as Record<string, unknown>;
       } catch {
         /* ignore */
       }
@@ -128,39 +231,51 @@ function parseJsonAnswer(raw: string): any {
 }
 
 async function handleChat(payload: ChatPayload): Promise<Response> {
-  const message = (payload.message || '').trim();
-  if (!message) return json({ error: 'A message is required.' }, 400);
-
-  const systemPrompt =
-    payload.systemPrompt ||
-    'You are Companion, a precise reading and knowledge tutor. Reference only the supplied Companion posts and never invent links.';
-
-  const messages: ChatMessage[] = [{ role: 'system', content: systemPrompt }];
-
-  for (const turn of (payload.history || []).slice(-8)) {
-    if (turn?.content && (turn.role === 'user' || turn.role === 'assistant')) {
-      messages.push({ role: turn.role, content: String(turn.content) });
-    }
+  if (payload.stream) {
+    return handleStream(payload);
   }
 
-  messages.push({ role: 'user', content: payload.prompt || message });
+  const messages = buildMessagesFromPayload(
+    payload,
+    'You are Companion, a precise reading and knowledge tutor. Reference only the supplied Companion posts and never invent links.'
+  );
+  if (messages.length < 2) {
+    return json({ error: 'A message is required.' }, 400);
+  }
 
   const temp =
     typeof payload.temperature === 'number' && Number.isFinite(payload.temperature)
       ? Math.max(0, Math.min(1.2, payload.temperature))
       : 0.3;
-  const raw = await callDeepSeek(messages, temp, payload.maxTokens, payload.model);
-  const parsed = parseJsonAnswer(raw);
 
+  const wantTextMode = payload.action === 'code' || payload.responseFormat === 'text';
+  const result = await callDeepSeek(
+    messages,
+    temp,
+    payload.maxTokens,
+    payload.model,
+    !wantTextMode
+  );
+
+  if (wantTextMode) {
+    return json({
+      answer: result.content,
+      reasoning: result.reasoning,
+      finishReason: result.finishReason,
+      usage: result.usage,
+    });
+  }
+
+  const parsed = parseJsonAnswer(result.content);
   if (parsed && typeof parsed.answer === 'string') {
     return json({
       answer: parsed.answer,
       followUps: Array.isArray(parsed.followUps) ? parsed.followUps.slice(0, 3) : undefined,
+      usage: result.usage,
     });
   }
 
-  // Plain-text completion fallback.
-  return json({ answer: raw, followUps: undefined });
+  return json({ answer: result.content, followUps: undefined, usage: result.usage });
 }
 
 async function handleGenerate(payload: GeneratePayload): Promise<Response> {
@@ -179,8 +294,8 @@ async function handleGenerate(payload: GeneratePayload): Promise<Response> {
     },
   ];
 
-  const raw = await callDeepSeek(messages, 0.7, undefined, payload.model);
-  const parsed = parseJsonAnswer(raw);
+  const result = await callDeepSeek(messages, 0.7, undefined, payload.model, true);
+  const parsed = parseJsonAnswer(result.content);
   if (!parsed || typeof parsed.title !== 'string' || typeof parsed.content !== 'string') {
     return json({ error: 'The model did not return a valid article JSON payload.' }, 502);
   }
@@ -203,12 +318,9 @@ Deno.serve(async (req: Request) => {
 
   try {
     const payload = await req.json();
-    const action = payload?.action || (payload?.prompt ? 'generate' : 'chat');
+    const action = payload?.action || (payload?.prompt && !payload?.messages ? 'generate' : 'chat');
     if (action === 'generate') {
       return await handleGenerate(payload as GeneratePayload);
-    }
-    if (action === 'code') {
-      return await handleChat(payload as ChatPayload);
     }
     return await handleChat(payload as ChatPayload);
   } catch (err) {

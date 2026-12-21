@@ -5,13 +5,8 @@
  * rigid 3-column flat top dock so typing never shifts header controls.
  * Modularization rule: keep every source file strictly <= 700 lines.
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ArrowLeft,
-  Code2,
-  PenLine,
-  X,
-} from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import { useNotifications } from '../../context/NotificationContext.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { api } from '../../services/api.ts';
@@ -29,8 +24,9 @@ import {
   extractProjectFromHtml,
   hasStudioCode,
 } from '../../utils/codeCompiler.ts';
+import { loadLocalStudioDraft } from '../../utils/studioDrafts.ts';
 import { summarizeStudioArchitecture } from '../../utils/studioTools.ts';
-import { isAdmin } from '../../utils/roles.ts';
+import { canManagePosts, isAdmin } from '../../utils/roles.ts';
 import { CodeStudioPanel } from './CodeStudioPanel.tsx';
 import {
   ComposerWriteTab,
@@ -38,8 +34,12 @@ import {
 } from './composer/ComposerWriteTab.tsx';
 import { PublishModal } from './composer/PublishModal.tsx';
 import { publishStudioProduct } from './composer/publishProduct.ts';
-
-type StudioTab = 'write' | 'code';
+import { StudioTopDock, type StudioTab } from './composer/StudioTopDock.tsx';
+import {
+  buildInitialStudioSnapshot,
+  useStudioDraftAutosave,
+  type StudioDraftSnapshot,
+} from './composer/useStudioDraftAutosave.ts';
 
 const STUDIO_TAB_STORAGE_KEY = 'companion_studio_active_tab';
 
@@ -60,21 +60,25 @@ export interface PostCreatorModalProps {
   initialPost?: Post | null;
   onClose: () => void;
   onSaved: (post: Post) => void;
+  /** Registers a synchronous flush-and-autosave handler invoked before sidebar/dock navigation closes the Studio. */
+  registerExitHandler?: (handler: (() => void) | null) => void;
 }
 
 /**
- * Full-screen 3-tab composer overlay with a top dock switcher for Details,
- * Markdown Editor, and Code Studio.
+ * Full-screen 2-tab composer overlay with a top dock switcher for Write and
+ * Code Studio, plus continuous auto-draft protection.
  */
 export function PostCreatorModal({
   open,
   initialPost,
   onClose,
   onSaved,
+  registerExitHandler,
 }: PostCreatorModalProps) {
   const { notify } = useNotifications();
   const { user } = useAuth();
   const canUseAi = isAdmin(user);
+  const canSaveToServer = canManagePosts(user);
 
   const [activeTab, setActiveTab] = useState<StudioTab>(readSavedStudioTab);
 
@@ -123,128 +127,172 @@ export function PostCreatorModal({
   const coverImageRef = useRef(coverImage);
   coverImageRef.current = coverImage;
 
+  const applySnapshot = useCallback((snap: StudioDraftSnapshot) => {
+    setTitle(snap.title);
+    setContent(snap.content);
+    setCategory(snap.category);
+    setTone(snap.tone);
+    setThumbnailStyle(snap.thumbnailStyle);
+    setCoverImage(snap.coverImage);
+    setGalleryImages(snap.galleryImages);
+    setYoutubeUrl(snap.youtubeUrl);
+    setStatus(snap.status);
+    setIsFeatured(snap.isFeatured);
+    setIsPaid(snap.isPaid);
+    setPrice(snap.price);
+    setFreePreviewSeconds(snap.freePreviewSeconds);
+    setAiPrompt(snap.aiPrompt);
+    setProductType(snap.productType);
+    setPreview(snap.preview);
+    setGameUrl(snap.gameUrl);
+    setGenre(snap.genre);
+    setStudioFiles({ ...snap.studioFiles });
+    setInteractiveLabel(snap.interactiveLabel);
+  }, []);
+
+  const draftSnapshot = useMemo<StudioDraftSnapshot>(
+    () => ({
+      title,
+      content,
+      category,
+      tone,
+      thumbnailStyle,
+      coverImage,
+      galleryImages,
+      youtubeUrl,
+      status,
+      isFeatured,
+      isPaid,
+      price,
+      freePreviewSeconds,
+      productType,
+      preview,
+      gameUrl,
+      genre,
+      studioFiles,
+      interactiveLabel,
+      aiPrompt,
+    }),
+    [
+      title, content, category, tone, thumbnailStyle, coverImage, galleryImages,
+      youtubeUrl, status, isFeatured, isPaid, price, freePreviewSeconds,
+      productType, preview, gameUrl, genre, studioFiles, interactiveLabel, aiPrompt,
+    ]
+  );
+
+  const {
+    autoSaveState,
+    restoredFromLocal,
+    initializeSession,
+    updateBaselineIfUntouched,
+    markExplicitlySaved,
+    clearRestoredFlag,
+    flushDraftOnExit,
+  } = useStudioDraftAutosave({
+    open,
+    initialPost,
+    canSaveToServer,
+    snapshot: draftSnapshot,
+    interactiveDirty,
+    loadedInteractiveAssetId,
+    existingAssets,
+    pendingFile,
+    onSaved,
+    notify,
+    registerExitHandler,
+  });
+
   /** Hydrates composer fields when opening for a new creation or editing an existing post. */
   useEffect(() => {
     if (!open) return;
     setError('');
     setShowAiDrawer(false);
     setPublishOpen(false);
+    setLoadedInteractiveAssetId(null);
+    setPendingFile(null);
+    setExistingAssets([]);
 
-    if (initialPost) {
-      setTitle(initialPost.title);
-      setContent(initialPost.content);
-      setCategory(initialPost.category || 'Study Notes');
-      setTone((initialPost.tone as PostTone) || 'Professional');
-      setThumbnailStyle(initialPost.thumbnailStyle || 'solid-dark');
-      setCoverImage(initialPost.coverImage || '');
-      setGalleryImages(
-        Array.isArray(initialPost.metadata?.galleryImages)
-          ? initialPost.metadata.galleryImages.filter((x): x is string => typeof x === 'string').slice(0, 4)
-          : []
-      );
-      setYoutubeUrl(initialPost.youtubeUrl || '');
-      setStatus(initialPost.status || 'public');
-      setIsFeatured(Boolean(initialPost.isFeatured));
-      setIsPaid(initialPost.price > 0);
-      setPrice(initialPost.price > 0 ? initialPost.price.toFixed(2) : '4.99');
-      setFreePreviewSeconds(
-        typeof initialPost.metadata?.freePreviewSeconds === 'number'
-          ? initialPost.metadata.freePreviewSeconds
-          : DEFAULT_FREE_PREVIEW_SECONDS
-      );
-      setAiPrompt(initialPost.prompt || '');
-      setProductType(initialPost.productType || 'article');
-      setPreview(initialPost.preview || '');
-      setGameUrl(
-        typeof initialPost.metadata?.gameUrl === 'string' ? initialPost.metadata.gameUrl : ''
-      );
-      setGenre(typeof initialPost.metadata?.genre === 'string' ? initialPost.metadata.genre : '');
-
-      const savedStudioFiles = initialPost.metadata?.studioFiles;
-      if (
-        savedStudioFiles &&
-        typeof savedStudioFiles === 'object' &&
-        (typeof savedStudioFiles.html === 'string' ||
-          typeof savedStudioFiles.css === 'string' ||
-          typeof savedStudioFiles.js === 'string')
-      ) {
-        setStudioFiles({
-          html: savedStudioFiles.html || '',
-          css: savedStudioFiles.css || '',
-          js: savedStudioFiles.js || '',
-        });
-      } else {
-        setStudioFiles({ ...EMPTY_STUDIO_FILES });
-      }
-
-      setInteractiveLabel('');
-      setLoadedInteractiveAssetId(null);
+    const baseline = buildInitialStudioSnapshot(initialPost);
+    const recovered = loadLocalStudioDraft(initialPost?.id);
+    if (recovered) {
+      applySnapshot(recovered);
+      setInteractiveDirty(hasStudioCode(recovered.studioFiles));
+      initializeSession(baseline, true);
+    } else {
+      applySnapshot(baseline);
       setInteractiveDirty(false);
-      setPendingFile(null);
-      setExistingAssets([]);
-      setLoadingAssets(true);
+      initializeSession(baseline, false);
+    }
 
-      let cancelled = false;
-      api
-        .listPostAssets(initialPost.id)
-        .then(async (res) => {
-          if (cancelled) return;
-          setExistingAssets(res.assets);
-          const primaryInteractive = res.assets.find((a) => a.assetKind === 'interactive_html');
-          if (primaryInteractive) {
+    if (!initialPost) {
+      setLoadingAssets(false);
+      return;
+    }
+
+    const savedStudioFiles = initialPost.metadata?.studioFiles;
+    setLoadingAssets(true);
+    let cancelled = false;
+    api
+      .listPostAssets(initialPost.id)
+      .then(async (res) => {
+        if (cancelled) return;
+        setExistingAssets(res.assets);
+        const primaryInteractive = res.assets.find((a) => a.assetKind === 'interactive_html');
+        if (primaryInteractive) {
+          setLoadedInteractiveAssetId(primaryInteractive.id);
+          if (!recovered) {
             setInteractiveLabel(primaryInteractive.label);
-            setLoadedInteractiveAssetId(primaryInteractive.id);
             if (!savedStudioFiles) {
               try {
                 const access = await api.getPostAssetAccess(initialPost.id, primaryInteractive.id);
                 if (!cancelled && access.html) {
-                  setStudioFiles(extractProjectFromHtml(access.html));
+                  const extracted = extractProjectFromHtml(access.html);
+                  setStudioFiles(extracted);
                   setInteractiveDirty(false);
+                  updateBaselineIfUntouched({
+                    ...baseline,
+                    studioFiles: extracted,
+                    interactiveLabel: primaryInteractive.label,
+                  });
                 }
               } catch {
                 // Keep asset listed even if preview fetch fails
               }
+            } else {
+              updateBaselineIfUntouched({
+                ...baseline,
+                interactiveLabel: primaryInteractive.label,
+              });
             }
           }
-        })
-        .catch(() => {
-          if (!cancelled) setExistingAssets([]);
-        })
-        .finally(() => {
-          if (!cancelled) setLoadingAssets(false);
-        });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setExistingAssets([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingAssets(false);
+      });
 
-      return () => {
-        cancelled = true;
-      };
-    } else {
-      setTitle('');
-      setContent('');
-      setCategory('Study Notes');
-      setTone('Professional');
-      setThumbnailStyle('solid-dark');
-      setCoverImage('');
-      setGalleryImages([]);
-      setYoutubeUrl('');
-      setStatus('public');
-      setIsFeatured(false);
-      setIsPaid(false);
-      setPrice('4.99');
-      setFreePreviewSeconds(DEFAULT_FREE_PREVIEW_SECONDS);
-      setAiPrompt('');
-      setProductType('article');
-      setPreview('');
-      setGameUrl('');
-      setGenre('');
-      setStudioFiles({ ...EMPTY_STUDIO_FILES });
-      setInteractiveLabel('');
-      setLoadedInteractiveAssetId(null);
-      setInteractiveDirty(false);
-      setPendingFile(null);
-      setExistingAssets([]);
-      setLoadingAssets(false);
-    }
-  }, [open, initialPost]);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, initialPost, applySnapshot, initializeSession, updateBaselineIfUntouched]);
+
+  /** Flushes any unsaved work as a draft before closing via Back. */
+  const handleBackClose = useCallback(() => {
+    flushDraftOnExit();
+    onClose();
+  }, [flushDraftOnExit, onClose]);
+
+  /** Discards a locally recovered draft and restores clean initial fields. */
+  const handleDiscardRestoredDraft = useCallback(() => {
+    const clean = buildInitialStudioSnapshot(initialPost);
+    applySnapshot(clean);
+    setInteractiveDirty(false);
+    clearRestoredFlag(clean);
+    notify('Draft discarded', 'Restored clean studio state.', 'info');
+  }, [initialPost, applySnapshot, clearRestoredFlag, notify]);
 
   /** Stores a live canvas/DOM snapshot from Code Studio as the post cover image. */
   const handleCaptureCover = useCallback(
@@ -393,6 +441,7 @@ export function PostCreatorModal({
           : `"${savedPost.title}" has been saved.`,
         'success'
       );
+      markExplicitlySaved();
       setPublishOpen(false);
       onSaved(savedPost);
       onClose();
@@ -403,16 +452,6 @@ export function PostCreatorModal({
     }
   };
 
-  const DOCK_TABS: Array<{
-    id: StudioTab;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-    badge?: boolean;
-  }> = [
-    { id: 'write', label: 'Write', icon: PenLine, badge: hasWriting },
-    { id: 'code', label: 'Code Studio', icon: Code2, badge: hasCode },
-  ];
-
   return (
     <div
       role="dialog"
@@ -421,113 +460,26 @@ export function PostCreatorModal({
       className="composer-shell bento-view-enter flex flex-col"
       style={{ backgroundColor: 'var(--bg-canvas)' }}
     >
-      {/* Single Flat 3-Column Grid Dock Bar (never shifts when typing) */}
-      <header
-        className="grid h-10 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b px-2.5"
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-hairline)',
+      <StudioTopDock
+        activeTab={activeTab}
+        hasWriting={hasWriting}
+        hasCode={hasCode}
+        bundleLabel={bundleLabel}
+        isPaid={isPaid}
+        price={price}
+        isEditing={Boolean(initialPost)}
+        submitting={submitting}
+        restoredFromLocal={restoredFromLocal}
+        autoSaveState={autoSaveState}
+        onSelectTab={selectTab}
+        onBack={handleBackClose}
+        onDiscardDraft={handleDiscardRestoredDraft}
+        onSaveDraft={() => void handleSubmit(undefined, 'private')}
+        onOpenPublish={() => {
+          setError('');
+          setPublishOpen(true);
         }}
-      >
-        {/* Left: Back only */}
-        <div className="flex items-center justify-start">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={submitting}
-            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-muted)] disabled:opacity-50"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <ArrowLeft className="h-3 w-3" />
-            <span>Back</span>
-          </button>
-        </div>
-
-        {/* Center: 2 Flat Underline Tabs (always dead-center) */}
-        <nav aria-label="Composer sections" className="flex h-full items-stretch gap-1">
-          {DOCK_TABS.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => selectTab(tab.id)}
-                className="relative inline-flex cursor-pointer items-center gap-1.5 px-2.5 text-[11px] font-medium transition-colors"
-                style={{
-                  color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
-                }}
-              >
-                <Icon className="h-3 w-3" />
-                <span>{tab.label}</span>
-                {tab.badge && (
-                  <span
-                    className="h-1 w-1 rounded-full"
-                    style={{ backgroundColor: 'var(--accent-brand)' }}
-                  />
-                )}
-                {active && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute inset-x-1.5 bottom-0 h-[1.5px]"
-                    style={{ backgroundColor: 'var(--text-primary)' }}
-                  />
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Right: Bundle readiness pill + Unified Publish / Save */}
-        <div className="flex items-center justify-end gap-1.5">
-          {bundleLabel && (
-            <button
-              type="button"
-              onClick={() => {
-                setError('');
-                setPublishOpen(true);
-              }}
-              title="Review publish details"
-              className="hidden h-6 cursor-pointer items-center rounded-[5px] border px-2 text-[10.5px] font-medium transition-colors hover:bg-[var(--bg-muted)] sm:inline-flex"
-              style={{
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              {bundleLabel}
-              {isPaid ? ` · $${(parseFloat(price) || 0).toFixed(2)}` : ''}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => void handleSubmit(undefined, 'private')}
-            disabled={submitting || (!hasWriting && !hasCode)}
-            title="Save current writing and Code Studio project privately as a draft"
-            className="inline-flex h-6 cursor-pointer items-center rounded-[5px] border px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-muted)] disabled:cursor-not-allowed disabled:opacity-45"
-            style={{
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            Save Draft
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setError('');
-              setPublishOpen(true);
-            }}
-            disabled={submitting}
-            className="inline-flex h-6 cursor-pointer items-center rounded-[5px] px-2.5 text-[11px] font-semibold transition-opacity hover:opacity-90 disabled:opacity-50"
-            style={{
-              backgroundColor: 'var(--accent-ink)',
-              color: 'var(--text-inverse)',
-            }}
-          >
-            <span>{submitting ? 'Saving…' : initialPost ? 'Save' : 'Publish'}</span>
-          </button>
-        </div>
-      </header>
+      />
 
       {/* Error banner */}
       {error && (

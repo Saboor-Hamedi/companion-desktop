@@ -240,7 +240,7 @@ export function formatFriendlyAiError(err: unknown, modelName?: string): string 
   const lower = raw.toLowerCase();
 
   if (lower.includes('deepseek_api_key') || lower.includes('not configured')) {
-    return 'No API key configured for Code Studio. Add DEEPSEEK_API_KEY to your .env file and restart the server.';
+    return 'Supabase Edge AI is not configured. Verify SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and your DEEPSEEK_API_KEY secret on the companion-deepseek-ai Edge Function.';
   }
   if (
     lower.includes('402') ||
@@ -258,19 +258,19 @@ export function formatFriendlyAiError(err: unknown, modelName?: string): string 
     lower.includes('invalid api key') ||
     lower.includes('authentication')
   ) {
-    return 'Your DeepSeek API key is invalid or expired. Check DEEPSEEK_API_KEY in your .env file.';
+    return 'DeepSeek authentication failed on the Supabase Edge Function. Check your DEEPSEEK_API_KEY secret in Supabase.';
   }
   if (lower.includes('429') || lower.includes('rate limit') || lower.includes('too many requests')) {
     return 'AI rate limit reached. Wait a few seconds and try again.';
   }
   if (lower.includes('model not exist') || lower.includes('model_not_found') || lower.includes('does not exist')) {
-    return `The configured model ("${modelName || 'unknown'}") was rejected by the API. Check DEEPSEEK_MODEL in .env (e.g. deepseek-chat).`;
+    return `The selected model ("${modelName || 'unknown'}") was rejected by DeepSeek. Switch to DeepSeek V3.2 or DeepSeek R1 in the composer dropdown.`;
   }
   if (lower.includes('context_length') || lower.includes('maximum context') || lower.includes('max_tokens')) {
     return 'This request exceeded the model token limit. Try a shorter prompt or edit one file at a time.';
   }
   if (lower.includes('fetch failed') || lower.includes('econnrefused') || lower.includes('enotfound') || lower.includes('timeout')) {
-    return 'Could not reach the DeepSeek API. Check your internet connection and DEEPSEEK_BASE_URL in .env.';
+    return 'Could not reach the Supabase Edge Function (companion-deepseek-ai). Check your internet connection and Supabase URL.';
   }
   return raw || 'The AI Code Agent encountered an unexpected error. Please try again.';
 }
