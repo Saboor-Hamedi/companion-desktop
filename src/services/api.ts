@@ -544,6 +544,27 @@ export const api = {
     activeFile?: 'html' | 'css' | 'js';
     currentFiles?: { html: string; css: string; js: string };
     runtimeErrors?: string[];
+    structuredErrors?: Array<{
+      message: string;
+      file?: 'html' | 'css' | 'js';
+      line?: number;
+      column?: number;
+      stack?: string;
+      sourceLine?: string;
+      kind?: 'runtime' | 'syntax' | 'rejection' | 'resource' | 'engine-crash';
+    }>;
+    diagnostics?: Array<{
+      id: string;
+      file: 'html' | 'css' | 'js';
+      line: number;
+      column?: number;
+      severity: 'error' | 'warning';
+      code: string;
+      message: string;
+      sourceLine?: string;
+      suggestion?: string;
+    }>;
+    mode?: 'auto' | 'debug' | 'edit' | 'build';
     history?: Array<{ role: 'user' | 'assistant'; content: string }>;
     postContext?: { title: string; content: string };
   }): Promise<{
@@ -568,6 +589,27 @@ export const api = {
       activeFile?: 'html' | 'css' | 'js';
       currentFiles?: { html: string; css: string; js: string };
       runtimeErrors?: string[];
+      structuredErrors?: Array<{
+        message: string;
+        file?: 'html' | 'css' | 'js';
+        line?: number;
+        column?: number;
+        stack?: string;
+        sourceLine?: string;
+        kind?: 'runtime' | 'syntax' | 'rejection' | 'resource' | 'engine-crash';
+      }>;
+      diagnostics?: Array<{
+        id: string;
+        file: 'html' | 'css' | 'js';
+        line: number;
+        column?: number;
+        severity: 'error' | 'warning';
+        code: string;
+        message: string;
+        sourceLine?: string;
+        suggestion?: string;
+      }>;
+      mode?: 'auto' | 'debug' | 'edit' | 'build';
       history?: Array<{ role: 'user' | 'assistant'; content: string }>;
       postContext?: { title: string; content: string };
     },

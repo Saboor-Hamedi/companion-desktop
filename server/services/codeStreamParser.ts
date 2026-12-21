@@ -26,6 +26,7 @@ export interface ParsedEditBlock {
 
 export interface StreamParserCallbacks {
   onTitle?: (title: string) => void;
+  onAnalysisDelta?: (delta: string) => void;
   onPlanDelta?: (delta: string) => void;
   onSummaryDelta?: (delta: string) => void;
   onFileStart?: (file: StudioToolFile) => void;
@@ -38,6 +39,7 @@ export interface StreamParserCallbacks {
 type ParserState =
   | { mode: 'root' }
   | { mode: 'title'; buf: string }
+  | { mode: 'analysis' }
   | { mode: 'plan' }
   | { mode: 'summary' }
   | { mode: 'file'; file: StudioToolFile; buf: string; lastEmitLen: number }
@@ -174,6 +176,8 @@ export class CodeStreamParser {
           }
           if (tag === 'title') {
             this.state = { mode: 'title', buf: '' };
+          } else if (tag === 'analysis') {
+            this.state = { mode: 'analysis' };
           } else if (tag === 'plan') {
             this.state = { mode: 'plan' };
           } else if (tag === 'summary') {
@@ -214,6 +218,8 @@ export class CodeStreamParser {
       const closeTag =
         this.state.mode === 'title'
           ? '</title>'
+          : this.state.mode === 'analysis'
+          ? '</analysis>'
           : this.state.mode === 'plan'
           ? '</plan>'
           : this.state.mode === 'summary'
@@ -230,6 +236,8 @@ export class CodeStreamParser {
         if (this.state.mode === 'title') {
           const t = (this.state.buf + inner).trim();
           if (t) this.cb.onTitle?.(t);
+        } else if (this.state.mode === 'analysis') {
+          if (inner) this.cb.onAnalysisDelta?.(inner);
         } else if (this.state.mode === 'plan') {
           if (inner) this.cb.onPlanDelta?.(inner);
         } else if (this.state.mode === 'summary') {
@@ -260,6 +268,8 @@ export class CodeStreamParser {
 
       if (this.state.mode === 'title') {
         this.state.buf += safe;
+      } else if (this.state.mode === 'analysis') {
+        this.cb.onAnalysisDelta?.(safe);
       } else if (this.state.mode === 'plan') {
         this.cb.onPlanDelta?.(safe);
       } else if (this.state.mode === 'summary') {

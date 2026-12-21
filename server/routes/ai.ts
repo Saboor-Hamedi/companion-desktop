@@ -227,8 +227,66 @@ function parseCodeAgentBody(body: Record<string, unknown> | undefined): CodeAgen
         }
       : undefined;
   const runtimeErrors = Array.isArray(body?.runtimeErrors)
-    ? body.runtimeErrors.filter((e: unknown): e is string => typeof e === 'string').slice(-8)
+    ? body.runtimeErrors
+        .filter((e: unknown): e is string => typeof e === 'string')
+        .map((e) => e.slice(0, 600))
+        .slice(-12)
     : undefined;
+  const validFile = (f: unknown): 'html' | 'css' | 'js' | undefined =>
+    f === 'html' || f === 'css' || f === 'js' ? f : undefined;
+  const validKind = (
+    k: unknown
+  ): 'runtime' | 'syntax' | 'rejection' | 'resource' | 'engine-crash' | undefined =>
+    k === 'runtime' ||
+    k === 'syntax' ||
+    k === 'rejection' ||
+    k === 'resource' ||
+    k === 'engine-crash'
+      ? k
+      : undefined;
+  const structuredErrors = Array.isArray(body?.structuredErrors)
+    ? body.structuredErrors
+        .filter((e: unknown): e is Record<string, unknown> => Boolean(e) && typeof e === 'object')
+        .slice(-10)
+        .map((e) => ({
+          message: String(e.message || '').slice(0, 600),
+          file: validFile(e.file),
+          line: typeof e.line === 'number' && Number.isFinite(e.line) && e.line > 0 ? Math.floor(e.line) : undefined,
+          column:
+            typeof e.column === 'number' && Number.isFinite(e.column) && e.column > 0
+              ? Math.floor(e.column)
+              : undefined,
+          stack: typeof e.stack === 'string' ? e.stack.slice(0, 1200) : undefined,
+          sourceLine: typeof e.sourceLine === 'string' ? e.sourceLine.slice(0, 300) : undefined,
+          kind: validKind(e.kind),
+        }))
+        .filter((e) => e.message.length > 0)
+    : undefined;
+  const diagnostics = Array.isArray(body?.diagnostics)
+    ? body.diagnostics
+        .filter((d: unknown): d is Record<string, unknown> => Boolean(d) && typeof d === 'object')
+        .slice(0, 15)
+        .map((d, idx) => ({
+          id: typeof d.id === 'string' ? d.id.slice(0, 40) : `d-${idx + 1}`,
+          file: validFile(d.file) || ('js' as const),
+          line: typeof d.line === 'number' && Number.isFinite(d.line) && d.line > 0 ? Math.floor(d.line) : 1,
+          column:
+            typeof d.column === 'number' && Number.isFinite(d.column) && d.column > 0
+              ? Math.floor(d.column)
+              : undefined,
+          severity: d.severity === 'warning' ? ('warning' as const) : ('error' as const),
+          code: typeof d.code === 'string' ? d.code.slice(0, 40) : 'DIAG',
+          message: String(d.message || '').slice(0, 400),
+          sourceLine: typeof d.sourceLine === 'string' ? d.sourceLine.slice(0, 300) : undefined,
+          suggestion: typeof d.suggestion === 'string' ? d.suggestion.slice(0, 300) : undefined,
+        }))
+        .filter((d) => d.message.length > 0)
+    : undefined;
+  const rawMode = String(body?.mode || '').trim().toLowerCase();
+  const mode =
+    rawMode === 'debug' || rawMode === 'edit' || rawMode === 'build' || rawMode === 'auto'
+      ? (rawMode as 'auto' | 'debug' | 'edit' | 'build')
+      : undefined;
   const rawActiveFile = String(body?.activeFile || '').trim().toLowerCase();
   const activeFile =
     rawActiveFile === 'html' || rawActiveFile === 'css' || rawActiveFile === 'js'
@@ -254,7 +312,18 @@ function parseCodeAgentBody(body: Record<string, unknown> | undefined): CodeAgen
           content: typeof rawPostCtx.content === 'string' ? rawPostCtx.content : '',
         }
       : undefined;
-  return { prompt, productType, activeFile, currentFiles, runtimeErrors, history, postContext };
+  return {
+    prompt,
+    productType,
+    activeFile,
+    currentFiles,
+    runtimeErrors,
+    structuredErrors,
+    diagnostics,
+    mode,
+    history,
+    postContext,
+  };
 }
 
 aiRouter.post('/generate-code', requireAuth, requirePermission('ai:generate'), aiRateLimit, async (req, res) => {

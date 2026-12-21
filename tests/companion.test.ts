@@ -15,6 +15,10 @@ import {
   summarizeStudioArchitecture,
   validateStudioProject,
 } from '../src/utils/studioTools.ts';
+import {
+  buildAgentErrorReport,
+  diagnoseStudioProject,
+} from '../src/utils/studioDiagnostics.ts';
 import { CodeStreamParser } from '../server/services/codeStreamParser.ts';
 import { compileProjectToHtml, extractProjectFromHtml } from '../src/utils/codeCompiler.ts';
 import { canManagePosts, isAdmin, isManager, normalizeRole } from '../src/utils/roles.ts';
@@ -599,5 +603,55 @@ describe('Code Studio 5-Tool Engine & HTML/CSS/JS Compiler', () => {
     assert.equal(files2.html, '<div id="app"></div>');
     assert.equal(files2.css, 'body { margin: 0; }');
     assert.equal(files2.js, 'console.log("ok");');
+  });
+
+  it('produces line-accurate static diagnostics, agent error context, compiler JS offsets, and parses <analysis>', () => {
+    const brokenFiles = {
+      html: '<div id="hud">Score</div>',
+      css: 'body {\n  color: white;\n  margin: 0;',
+      js: 'const c = document.getElementById("missingCanvas");\nconst ctx = c.getContext("2d");\nfunction loop() {\n  return 1;\n',
+    };
+    const diagReport = diagnoseStudioProject(brokenFiles);
+    assert.equal(diagReport.ok, false);
+    assert.ok(diagReport.diagnostics.some((d) => d.code === 'JS_SYNTAX' && d.file === 'js' && d.line >= 3));
+    assert.ok(diagReport.diagnostics.some((d) => d.code === 'DOM_MISSING_ID' && d.file === 'js' && d.line === 1));
+    assert.ok(diagReport.diagnostics.some((d) => d.code === 'ENGINE_NO_CANVAS' && d.file === 'js' && d.line === 2));
+    assert.ok(diagReport.diagnostics.some((d) => d.code === 'CSS_UNBALANCED_BRACES' && d.file === 'css' && d.line === 1));
+
+    const errReport = buildAgentErrorReport(
+      brokenFiles,
+      [
+        {
+          message: "TypeError: Cannot read properties of null (reading 'getContext')",
+          file: 'js',
+          line: 2,
+          column: 15,
+          stack: 'TypeError: Cannot read properties of null\n    at script.js:2:15',
+          kind: 'runtime',
+        },
+      ],
+      diagReport.diagnostics
+    );
+    assert.match(errReport, /\[RUNTIME TERMINAL ERRORS\]/);
+    assert.match(errReport, /\[STATIC COMPILER DIAGNOSTICS\]/);
+    assert.match(errReport, />>>\s+2 \| const ctx = c\.getContext\("2d"\);/);
+
+    const compiledWithBridge = compileProjectToHtml(
+      { html: '<canvas id="g"></canvas>', css: 'body{margin:0}', js: 'console.log("hi");' },
+      { title: 'Offset Test', withConsoleBridge: true }
+    );
+    const offsetMatch = compiledWithBridge.match(/window\.__COMPANION_JS_OFFSET__=(\d+);/);
+    assert.ok(offsetMatch && Number(offsetMatch[1]) > 10, 'JS line offset should be resolved to an exact line number');
+    assert.match(compiledWithBridge, /\/\/# sourceURL=script\.js/);
+    const roundTripped = extractProjectFromHtml(compiledWithBridge);
+    assert.equal(roundTripped.js, 'console.log("hi");');
+
+    let analysis = '';
+    const parser3 = new CodeStreamParser({
+      onAnalysisDelta: (d) => (analysis += d),
+    });
+    parser3.push('<analysis>Root cause: missing canvas element in index.html.</analysis>');
+    parser3.finish();
+    assert.equal(analysis, 'Root cause: missing canvas element in index.html.');
   });
 });

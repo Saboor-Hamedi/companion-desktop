@@ -1,30 +1,37 @@
 /**
  * @file src/components/posts/studio/LivePreviewPane.tsx
- * Live sandboxed preview & playable game theater for Companion Code Studio.
- * Uses Blob URLs for cross-platform macOS/Linux/Windows Tauri compatibility
- * and clean hairline ghost controls with zero visual clutter.
+ * Live sandboxed preview & game engine viewport for Companion Code Studio.
+ * Uses Blob URLs for cross-platform macOS/Linux/Windows Tauri compatibility,
+ * exposes real Pause/Resume/Step/Restart engine controls, live FPS readout,
+ * and a crash recovery banner tied directly to the Terminal & AI Debugger.
  * Modularization rule: keep every source file strictly <= 700 lines.
  */
 import React from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   ArrowLeft,
   Camera,
   Code2,
   Maximize2,
   Monitor,
   PanelRightOpen,
+  Pause,
   Play,
   RotateCcw,
+  SkipForward,
   Smartphone,
   Terminal,
+  Wrench,
   X,
 } from 'lucide-react';
 
-export interface StudioConsoleEntry {
-  id: number;
-  level: 'log' | 'warn' | 'error';
-  message: string;
+export interface EngineTelemetryState {
+  fps: number;
+  running: boolean;
+  paused: boolean;
+  crashed: boolean;
+  crashMessage?: string;
 }
 
 export interface LivePreviewPaneProps {
@@ -35,17 +42,22 @@ export interface LivePreviewPaneProps {
   dirtySinceRun: boolean;
   viewport: 'desktop' | 'mobile';
   fullscreenPlay: boolean;
-  consoleOpen: boolean;
-  consoleEntries: StudioConsoleEntry[];
+  terminalOpen: boolean;
   errorCount: number;
+  logCount: number;
+  canUseAi: boolean;
+  aiGenerating: boolean;
+  telemetry: EngineTelemetryState;
   frameRef: React.RefObject<HTMLIFrameElement | null>;
   fullscreenFrameRef: React.RefObject<HTMLIFrameElement | null>;
   onRunPreview: () => void;
   onRestart: () => void;
+  onPauseToggle: () => void;
+  onStepFrame: () => void;
   onChangeViewport: (next: 'desktop' | 'mobile') => void;
   onToggleFullscreen: (open: boolean) => void;
-  onToggleConsole: () => void;
-  onClearConsole: () => void;
+  onToggleTerminal: () => void;
+  onFixErrors: () => void;
   onCaptureCover: () => void;
   onClose?: () => void;
   onReopenCode?: () => void;
@@ -54,8 +66,8 @@ export interface LivePreviewPaneProps {
 }
 
 /**
- * Renders the live preview frame, quiet toolbar, console drawer, and
- * full-screen play overlay. Strictly clipped with `min-h-0 overflow-hidden`.
+ * Renders the live game preview viewport, engine playback controls,
+ * runtime crash banner, and fullscreen theater portal.
  */
 export function LivePreviewPane({
   title,
@@ -65,17 +77,22 @@ export function LivePreviewPane({
   dirtySinceRun,
   viewport,
   fullscreenPlay,
-  consoleOpen,
-  consoleEntries,
+  terminalOpen,
   errorCount,
+  logCount,
+  canUseAi,
+  aiGenerating,
+  telemetry,
   frameRef,
   fullscreenFrameRef,
   onRunPreview,
   onRestart,
+  onPauseToggle,
+  onStepFrame,
   onChangeViewport,
   onToggleFullscreen,
-  onToggleConsole,
-  onClearConsole,
+  onToggleTerminal,
+  onFixErrors,
   onCaptureCover,
   onClose,
   onReopenCode,
@@ -87,7 +104,7 @@ export function LivePreviewPane({
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
       style={{ backgroundColor: 'var(--bg-canvas)' }}
     >
-      {/* Quiet Preview Bar */}
+      {/* Game Engine Preview Toolbar */}
       <div
         className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-2.5"
         style={{
@@ -95,16 +112,16 @@ export function LivePreviewPane({
           borderColor: 'var(--border-hairline)',
         }}
       >
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 overflow-hidden">
           {onReopenCode && (
             <button
               type="button"
               onClick={onReopenCode}
-              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-muted)]"
+              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-2 text-[11px] font-medium whitespace-nowrap transition-colors hover:bg-[var(--bg-muted)]"
               style={{ color: 'var(--text-secondary)' }}
               title="Show code editor"
             >
-              <Code2 className="h-3 w-3" />
+              <Code2 className="h-3 w-3 shrink-0" />
               <span>Code</span>
             </button>
           )}
@@ -112,32 +129,82 @@ export function LivePreviewPane({
             type="button"
             disabled={!hasCode}
             onClick={onRunPreview}
-            className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 text-[11px] font-semibold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
+            className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 text-[11px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
             style={{
               backgroundColor: 'var(--accent-ink)',
               color: 'var(--text-inverse)',
             }}
             title="Compile and run live preview (Ctrl/Cmd+Enter)"
           >
-            <Play className="h-3 w-3 fill-current" />
+            <Play className="h-3 w-3 shrink-0 fill-current" />
             <span>{previewUrl ? (dirtySinceRun ? 'Recompile' : 'Run') : 'Run Preview'}</span>
           </button>
 
           {previewUrl && (
-            <button
-              type="button"
-              onClick={() => onToggleFullscreen(true)}
-              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-muted)]"
-              style={{ color: 'var(--text-secondary)' }}
-              title="Play fullscreen"
-            >
-              <Maximize2 className="h-3 w-3" />
-              <span className="hidden sm:inline">Fullscreen</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={onPauseToggle}
+                disabled={telemetry.crashed}
+                className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--bg-muted)] disabled:opacity-35"
+                style={{
+                  color: telemetry.paused ? 'var(--accent-brand)' : 'var(--text-secondary)',
+                }}
+                title={telemetry.paused ? 'Resume game loop' : 'Pause game loop'}
+                aria-label={telemetry.paused ? 'Resume game loop' : 'Pause game loop'}
+              >
+                {telemetry.paused ? <Play className="h-3 w-3 fill-current" /> : <Pause className="h-3 w-3" />}
+              </button>
+
+              {telemetry.paused && !telemetry.crashed && (
+                <button
+                  type="button"
+                  onClick={onStepFrame}
+                  className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--bg-muted)]"
+                  style={{ color: 'var(--text-secondary)' }}
+                  title="Step 1 animation frame"
+                  aria-label="Step 1 frame"
+                >
+                  <SkipForward className="h-3 w-3" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onRestart}
+                className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--bg-muted)]"
+                style={{ color: 'var(--text-secondary)' }}
+                title="Restart preview"
+                aria-label="Restart preview"
+              >
+                <RotateCcw className="h-3 w-3" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onToggleFullscreen(true)}
+                className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-2 text-[11px] font-medium whitespace-nowrap transition-colors hover:bg-[var(--bg-muted)]"
+                style={{ color: 'var(--text-secondary)' }}
+                title="Play fullscreen"
+              >
+                <Maximize2 className="h-3 w-3 shrink-0" />
+                <span className="hidden lg:inline">Fullscreen</span>
+              </button>
+
+              {telemetry.fps > 0 && !telemetry.crashed && (
+                <span
+                  className="hidden font-mono text-[10.5px] tabular-nums whitespace-nowrap xl:inline"
+                  style={{ color: 'var(--text-secondary)' }}
+                  title="Measured requestAnimationFrame rate"
+                >
+                  {telemetry.paused ? 'Paused' : `${telemetry.fps} fps`}
+                </span>
+              )}
+            </>
           )}
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={() => onChangeViewport(viewport === 'desktop' ? 'mobile' : 'desktop')}
@@ -168,15 +235,16 @@ export function LivePreviewPane({
 
           <button
             type="button"
-            onClick={onToggleConsole}
-            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-1.5 font-mono text-[10px] font-medium transition-colors hover:bg-[var(--bg-muted)]"
+            onClick={onToggleTerminal}
+            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-1.5 font-mono text-[10px] font-medium tabular-nums transition-colors hover:bg-[var(--bg-muted)]"
             style={{
+              backgroundColor: terminalOpen ? 'var(--bg-muted)' : 'transparent',
               color: errorCount > 0 ? 'var(--status-error)' : 'var(--text-secondary)',
             }}
-            title="Toggle console"
+            title="Toggle terminal & problems panel"
           >
-            <Terminal className="h-3 w-3" />
-            <span>{consoleEntries.length}</span>
+            <Terminal className="h-3 w-3 shrink-0" />
+            <span>{errorCount > 0 ? `${errorCount} err` : logCount}</span>
           </button>
 
           {onClose && (
@@ -196,11 +264,11 @@ export function LivePreviewPane({
             <button
               type="button"
               onClick={onReopenAgent}
-              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-muted)]"
+              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-2 text-[11px] font-medium whitespace-nowrap transition-colors hover:bg-[var(--bg-muted)]"
               style={{ color: 'var(--text-secondary)' }}
               title="Show AI Agent"
             >
-              <PanelRightOpen className="h-3.5 w-3.5" />
+              <PanelRightOpen className="h-3.5 w-3.5 shrink-0" />
               <span>Agent</span>
             </button>
           )}
@@ -222,7 +290,10 @@ export function LivePreviewPane({
             style={{
               width: viewport === 'mobile' ? '390px' : '100%',
               maxWidth: '100%',
-              borderColor: 'var(--border-hairline)',
+              borderColor:
+                telemetry.crashed || errorCount > 0
+                  ? 'rgba(220, 38, 38, 0.45)'
+                  : 'var(--border-hairline)',
             }}
           />
         ) : (
@@ -251,49 +322,63 @@ export function LivePreviewPane({
             )}
           </div>
         )}
-      </div>
 
-      {/* Collapsible Console Output */}
-      {consoleOpen && (
-        <div
-          className="max-h-32 shrink-0 overflow-y-auto border-t px-3 py-2 font-mono text-[11px]"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-hairline)',
-          }}
-        >
+        {/* Inline Runtime Crash / Error Recovery Overlay */}
+        {previewUrl && (telemetry.crashed || errorCount > 0) && (
           <div
-            className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-wider"
-            style={{ color: 'var(--text-secondary)' }}
+            className="absolute right-4 bottom-4 left-4 z-10 flex flex-wrap items-center justify-between gap-2 rounded-[6px] border px-3 py-2 text-[11px] shadow-md backdrop-blur-md"
+            style={{
+              backgroundColor: 'color-mix(in srgb, var(--bg-surface) 94%, transparent)',
+              borderColor: 'rgba(220, 38, 38, 0.4)',
+            }}
           >
-            <span>Console</span>
-            <button type="button" onClick={onClearConsole} className="cursor-pointer hover:underline">
-              Clear
-            </button>
-          </div>
-          {consoleEntries.length === 0 ? (
-            <div style={{ color: 'var(--text-secondary)' }}>No output.</div>
-          ) : (
-            <div className="space-y-0.5">
-              {consoleEntries.map((entry) => (
-                <div
-                  key={entry.id}
+            <div className="flex min-w-0 items-center gap-2">
+              <AlertTriangle
+                className="h-3.5 w-3.5 shrink-0"
+                style={{ color: 'var(--status-error)' }}
+              />
+              <span
+                className="truncate font-medium"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                {telemetry.crashed
+                  ? `Game loop halted: ${telemetry.crashMessage || 'repeated runtime exception'}`
+                  : `${errorCount} runtime error${errorCount > 1 ? 's' : ''} detected in preview`}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {!terminalOpen && (
+                <button
+                  type="button"
+                  onClick={onToggleTerminal}
+                  className="inline-flex h-6 cursor-pointer items-center rounded-[5px] border px-2 text-[10.5px] font-medium whitespace-nowrap transition-colors hover:bg-[var(--bg-muted)]"
                   style={{
-                    color:
-                      entry.level === 'error'
-                        ? 'var(--status-error)'
-                        : entry.level === 'warn'
-                        ? 'var(--tint-amber-fg)'
-                        : 'var(--text-primary)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-primary)',
                   }}
                 >
-                  [{entry.level}] {entry.message}
-                </div>
-              ))}
+                  Inspect Terminal
+                </button>
+              )}
+              {canUseAi && (
+                <button
+                  type="button"
+                  disabled={aiGenerating}
+                  onClick={onFixErrors}
+                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-2.5 text-[10.5px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90 disabled:opacity-45"
+                  style={{
+                    backgroundColor: 'var(--status-error)',
+                    color: '#ffffff',
+                  }}
+                >
+                  <Wrench className="h-3 w-3 shrink-0" />
+                  <span>{aiGenerating ? 'Fixing…' : 'Fix with Agent'}</span>
+                </button>
+              )}
             </div>
-          )}
-        </div>
-      )}
+          </div>
+        )}
+      </div>
 
       {/* True Edge-to-Edge Fullscreen Play Portal (escapes parent transform) */}
       {fullscreenPlay &&

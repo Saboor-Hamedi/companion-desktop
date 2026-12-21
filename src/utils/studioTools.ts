@@ -6,6 +6,10 @@
  * Modularization rule: keep every source file strictly <= 700 lines.
  */
 import type { StudioProjectFiles } from '../types/index.ts';
+import {
+  diagnoseStudioProject,
+  type StudioDiagnostic,
+} from './studioDiagnostics.ts';
 
 export type StudioToolFile = keyof StudioProjectFiles;
 
@@ -144,6 +148,35 @@ function applySurgicalUpdate(
     const replacementLines = replacement.replace(/\r\n/g, '\n').split('\n');
     const nextLines = [...sourceLines.slice(0, start), ...replacementLines, ...sourceLines.slice(end)];
     return { next: nextLines.join('\n'), matched: true };
+  }
+  // Final fallback: collapse internal whitespace runs per line when matching a unique contiguous block
+  const collapse = (s: string) => s.trim().replace(/\s+/g, ' ');
+  const cleanTarget = targetLines.map(collapse).filter(Boolean);
+  if (cleanTarget.length > 0) {
+    let matchStart = -1;
+    let matchCount = 0;
+    for (let i = 0; i <= sourceLines.length - cleanTarget.length; i++) {
+      let ok = true;
+      for (let j = 0; j < cleanTarget.length; j++) {
+        if (collapse(sourceLines[i + j]) !== cleanTarget[j]) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) {
+        matchStart = i;
+        matchCount += 1;
+      }
+    }
+    if (matchCount === 1 && matchStart !== -1) {
+      const replacementLines = replacement.replace(/\r\n/g, '\n').split('\n');
+      const nextLines = [
+        ...sourceLines.slice(0, matchStart),
+        ...replacementLines,
+        ...sourceLines.slice(matchStart + cleanTarget.length),
+      ];
+      return { next: nextLines.join('\n'), matched: true };
+    }
   }
   return { next: source, matched: false };
 }
@@ -344,106 +377,16 @@ export interface StudioValidationReport {
   ok: boolean;
   errors: string[];
   warnings: string[];
+  diagnostics?: StudioDiagnostic[];
 }
 
 /**
  * Validates a 3-file Code Studio project statically before returning it to the
- * user: checks JS syntax, cross-file DOM ID references, and sandbox-unsafe tags.
+ * user: checks JS syntax (with line numbers), cross-file DOM ID references,
+ * CSS brace balance, and game-engine/sandbox pitfalls.
  */
 export function validateStudioProject(files: StudioProjectFiles): StudioValidationReport {
-  const errors: string[] = [];
-  const warnings: string[] = [];
-  const html = files.html || '';
-  const js = files.js || '';
-
-  // 1) JavaScript syntax validation (without executing code)
-  if (js.trim()) {
-    try {
-      // eslint-disable-next-line no-new-func
-      new Function(js);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'JavaScript syntax error';
-      errors.push(`script.js syntax error: ${msg}`);
-    }
-  }
-
-  // 2) Cross-file DOM ID consistency & duplicate ID checks
-  const htmlIds: string[] = [];
-  const htmlIdRe = /\bid\s*=\s*["']([A-Za-z0-9_-]+)["']/gi;
-  let idMatch: RegExpExecArray | null;
-  while ((idMatch = htmlIdRe.exec(html)) !== null) {
-    htmlIds.push(idMatch[1]);
-  }
-  const seenIds = new Set<string>();
-  const dupIds = new Set<string>();
-  for (const id of htmlIds) {
-    if (seenIds.has(id)) dupIds.add(id);
-    seenIds.add(id);
-  }
-  if (dupIds.size > 0) {
-    errors.push(`Duplicate HTML id attribute(s) in index.html: #${Array.from(dupIds).join(', #')}.`);
-  }
-
-  if (js.trim()) {
-    const referencedIds = new Set<string>();
-    const idCallRe =
-      /(?:getElementById\(\s*['"]([A-Za-z0-9_-]+)['"]\s*\)|querySelector\(\s*['"]#([A-Za-z0-9_-]+)['"]\s*\))/g;
-    let match: RegExpExecArray | null;
-    while ((match = idCallRe.exec(js)) !== null) {
-      const id = match[1] || match[2];
-      if (id) referencedIds.add(id);
-    }
-    if (referencedIds.size > 0 && !html.trim()) {
-      errors.push(
-        `index.html is empty, but script.js queries #${Array.from(referencedIds).join(', #')}.`
-      );
-    } else if (referencedIds.size > 0) {
-      const missingIds: string[] = [];
-      for (const id of referencedIds) {
-        const inHtml = seenIds.has(id);
-        const createdInJs =
-          new RegExp(`\\.id\\s*=\\s*["'\`]${id}["'\`]`).test(js) ||
-          new RegExp(`id=["']${id}["']`).test(js);
-        if (!inHtml && !createdInJs) {
-          missingIds.push(id);
-        }
-      }
-      if (missingIds.length > 0) {
-        errors.push(
-          `DOM ID mismatch: script.js queries #${missingIds.join(', #')} which is missing from index.html.`
-        );
-      }
-    }
-  }
-
-  // 3) Check CSS brace balance (ignoring comments and quoted strings)
-  const css = files.css || '';
-  if (css.trim()) {
-    const strippedCss = css
-      .replace(/\/\*[\s\S]*?\*\//g, '')
-      .replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '');
-    let depth = 0;
-    for (const ch of strippedCss) {
-      if (ch === '{') depth += 1;
-      else if (ch === '}') depth -= 1;
-      if (depth < 0) break;
-    }
-    if (depth !== 0) {
-      errors.push('styles.css has unbalanced curly braces ({ / }).');
-    }
-  }
-
-  // 4) Check for external CDN scripts/links that fail offline or inside sandboxed iframes
-  if (/<script[^>]+src\s*=\s*["']https?:\/\//i.test(html)) {
-    warnings.push('index.html loads an external <script src="https://..."> CDN which may fail offline.');
-  }
-  if (/<(?:script[^>]+src|link[^>]+href)\s*=\s*["'](?:\.\/)?(?:script\.js|styles?\.css)["']/i.test(html)) {
-    warnings.push(
-      'index.html references script.js or styles.css via external tag; Code Studio injects them automatically.'
-    );
-  }
-
-  return { ok: errors.length === 0, errors, warnings };
+  return diagnoseStudioProject(files);
 }
 
 /**

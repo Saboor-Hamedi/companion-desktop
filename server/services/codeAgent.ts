@@ -1,26 +1,32 @@
 /**
  * @file server/services/codeAgent.ts
- * Token-efficient single-pass streaming Code Studio AI Agent powered by the
- * Vercel AI SDK (`ai` + `@ai-sdk/openai`) talking directly to DeepSeek via `.env`.
- * Streams `<plan>`, live `<file name="html|css|js">`, surgical `<edit>`,
- * `<clear>`, and `<summary>` blocks in ONE API call (70-85% fewer tokens than
- * multi-step JSON tool loops), runs 0-token local static validation, and only
- * triggers a tiny repair pass if a syntax or DOM ID error is detected.
+ * Streaming Code Studio & Game Engine AI Agent powered by the Vercel AI SDK
+ * (`ai` + `@ai-sdk/openai`) talking directly to DeepSeek via `.env`.
+ * Supports dedicated `'debug'` root-cause analysis & repair mode with exact
+ * V8 `vm.Script` syntax diagnostics, numbered failing-line context, `<analysis>`
+ * streaming, surgical `<edit>` patches, and multi-pass auto-verification.
  * Modularization rule: keep every source file strictly <= 700 lines.
  */
+import vm from 'node:vm';
 import { createOpenAI } from '@ai-sdk/openai';
 import { streamText } from 'ai';
 import { getDeepSeekDirectConfig } from '../config/env.ts';
 import type { StudioProjectFiles } from '../../src/types/index.ts';
 import {
+  buildAgentErrorReport,
+  diagnoseStudioProject,
+  type StudioDiagnostic,
+  type StudioRuntimeError,
+} from '../../src/utils/studioDiagnostics.ts';
+import {
   applyStudioToolCalls,
   summarizeStudioArchitecture,
-  validateStudioProject,
   type StudioToolExecutionLog,
   type StudioToolFile,
 } from '../../src/utils/studioTools.ts';
 import { extractProjectFromHtml } from '../../src/utils/codeCompiler.ts';
 import {
+  DEBUG_INTENT_RE,
   EMBEDDED_SCRIPT_TAG_RE,
   EMBEDDED_STYLE_TAG_RE,
   GREETING_ONLY_RE,
@@ -38,9 +44,11 @@ import { CodeStreamParser } from './codeStreamParser.ts';
 
 const MAX_HISTORY_TURNS = 4;
 const MAX_HISTORY_TURN_CHARS = 450;
-const MAX_TOTAL_FILE_CONTEXT_CHARS = 22000;
+const MAX_EDIT_FILE_CONTEXT_CHARS = 24000;
+const MAX_DEBUG_FILE_CONTEXT_CHARS = 38000;
 const MAX_POST_CONTEXT_CHARS = 12000;
 const MAX_CONTINUATION_PASSES = 2;
+const MAX_REPAIR_PASSES = 2;
 
 export interface CodeAgentUsage {
   inputTokens: number;
@@ -54,6 +62,9 @@ export interface CodeAgentRequest {
   activeFile?: StudioToolFile;
   currentFiles?: StudioProjectFiles;
   runtimeErrors?: string[];
+  structuredErrors?: StudioRuntimeError[];
+  diagnostics?: StudioDiagnostic[];
+  mode?: 'auto' | 'debug' | 'edit' | 'build';
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   postContext?: { title: string; content: string };
 }
@@ -92,24 +103,62 @@ const FILE_LABEL: Record<StudioToolFile, string> = {
   js: 'script.js',
 };
 
-type TaskKind = 'chat' | 'edit' | 'build';
+type TaskKind = 'chat' | 'debug' | 'edit' | 'build';
 
-/**
- * Selects the workspace mode without brittle verb lock-in.
- * Only pure greetings take `chat`; otherwise the model itself decides whether
- * to answer in Markdown or emit surgical `<edit>` / `<file>` blocks.
- */
-function classifyTask(prompt: string, hasExisting: boolean): TaskKind {
-  const clean = prompt.trim();
-  if (GREETING_ONLY_RE.test(clean)) return 'chat';
-  if (!hasExisting || REBUILD_FROM_SCRATCH_RE.test(clean)) return 'build';
+/** Exact V8 syntax parser (compiles only; never executes user code). */
+function checkJsSyntaxWithVm(js: string): { message: string; line: number; column?: number } | null {
+  try {
+    new vm.Script(js, { filename: 'script.js' });
+    return null;
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : 'JavaScript syntax error';
+    const stack = err instanceof Error && typeof err.stack === 'string' ? err.stack : '';
+    const locMatch = stack.match(/script\.js:(\d+)(?::(\d+))?/);
+    const line = locMatch ? Math.max(1, Number(locMatch[1])) : 1;
+    const col = locMatch && locMatch[2] ? Number(locMatch[2]) : undefined;
+    return { message: rawMsg, line, column: col };
+  }
+}
+
+/** Normalizes both legacy string runtimeErrors and rich structuredErrors into one list. */
+function collectRuntimeErrors(params: CodeAgentRequest): StudioRuntimeError[] {
+  const out: StudioRuntimeError[] = [];
+  const seen = new Set<string>();
+  for (const se of params.structuredErrors || []) {
+    if (!se?.message) continue;
+    const key = `${se.file || ''}:${se.line || ''}:${se.message}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(se);
+  }
+  for (const raw of params.runtimeErrors || []) {
+    const clean = raw.trim();
+    if (!clean) continue;
+    const m = clean.match(/script\.js:(\d+)(?::(\d+))?/);
+    const line = m ? Number(m[1]) : undefined;
+    const col = m && m[2] ? Number(m[2]) : undefined;
+    const key = `js:${line || ''}:${clean}`;
+    if (seen.has(key) || out.some((e) => e.message === clean)) continue;
+    seen.add(key);
+    out.push({ message: clean, file: line ? 'js' : undefined, line, column: col, kind: 'runtime' });
+  }
+  return out;
+}
+
+/** Selects the optimal workspace mode (chat, debug, edit, or build). */
+function classifyTask(
+  params: CodeAgentRequest,
+  hasExisting: boolean,
+  hasAnyErrors: boolean
+): TaskKind {
+  const clean = params.prompt.trim();
+  if (GREETING_ONLY_RE.test(clean) && !hasAnyErrors) return 'chat';
+  if (params.mode === 'build' || !hasExisting || REBUILD_FROM_SCRATCH_RE.test(clean)) return 'build';
+  if (params.mode === 'debug' || hasAnyErrors || DEBUG_INTENT_RE.test(clean)) return 'debug';
   return 'edit';
 }
 
-/**
- * Production output token budgets: maximizes safe output headroom so users
- * never hit mid-generation cutoffs. `DEEPSEEK_MAX_TOKENS` acts as a direct override.
- */
+/** Production output token budgets (`DEEPSEEK_MAX_TOKENS` acts as a direct override). */
 function resolveTaskTokenBudget(kind: TaskKind, model: string): number {
   const envOverride = Number(process.env.DEEPSEEK_MAX_TOKENS);
   if (Number.isFinite(envOverride) && envOverride >= 1024) {
@@ -117,7 +166,7 @@ function resolveTaskTokenBudget(kind: TaskKind, model: string): number {
   }
   const isReasoning = REASONING_MODEL_RE.test(model);
   if (kind === 'chat') return isReasoning ? 8192 : 4096;
-  if (kind === 'edit') return isReasoning ? 24576 : 8192;
+  if (kind === 'debug' || kind === 'edit') return isReasoning ? 24576 : 8192;
   return isReasoning ? 32768 : 8192;
 }
 
@@ -170,13 +219,13 @@ function cleanInjectedHtmlTags(html: string): string {
     .trim();
 }
 
-/** Builds a compact, high-signal system prompt tailored to the task kind. */
+/** Builds a high-signal system prompt tailored to the task kind. */
 function buildSystemPrompt(kind: TaskKind): string {
   const linkedPostRule = [
     'CONNECTED WRITE EDITOR (READ-ONLY CONTEXT):',
-    '- You are connected to the user’s Write tab. When [LINKED WRITE POST] is present, you have full visibility into their current article, notes, or study material.',
-    '- MATERIAL-TO-GAME RULE: Whenever the user asks to create, adapt, or brainstorm a game, quiz, flashcards, simulation, or interactive experience based on their material/notes/post, you MUST extract the REAL concepts, terms, facts, questions, formulas, steps, or narrative directly from [LINKED WRITE POST] and embed them as the actual game content, levels, or mechanics — preserving the post’s language and RTL/LTR direction (`dir="rtl"` for Arabic/Persian/Urdu). Never ignore the material or invent unrelated placeholder content.',
-    '- OWNERSHIP BOUNDARY: You ONLY own Code Studio files (`index.html`, `styles.css`, `script.js`). You NEVER edit, overwrite, or delete the Write editor’s post.',
+    '- When [LINKED WRITE POST] is present, you have visibility into the user’s article/notes.',
+    '- MATERIAL-TO-GAME RULE: When asked to create/adapt a game or interactive tool from their post/notes, extract REAL concepts, terms, facts, formulas, or narrative directly from [LINKED WRITE POST] and preserve its language/direction (`dir="rtl"` for Arabic/Persian/Urdu).',
+    '- OWNERSHIP BOUNDARY: You ONLY edit Code Studio files (`index.html`, `styles.css`, `script.js`).',
   ].join('\n');
 
   if (kind === 'chat') {
@@ -187,19 +236,49 @@ function buildSystemPrompt(kind: TaskKind): string {
     ].join('\n');
   }
 
+  const gameEngineStandards = [
+    'GAME ENGINE & RUNTIME STANDARDS:',
+    '- 3 files: `index.html` ("html", body markup only, no `<link href="styles.css">` or `<script src="script.js">`), `styles.css` ("css", `box-sizing: border-box`, full-viewport `margin:0; width:100%; height:100%`), `script.js` ("js", 100% offline vanilla ES6+ JS, zero external CDNs).',
+    '- Every DOM ID queried in `script.js` MUST exist in `index.html` (or be null-guarded).',
+    '- Canvas games: crisp sizing without breaking logical coordinates, clamped `dt = Math.min(0.05, ...)` in `requestAnimationFrame`, clean `menu`/`playing`/`gameover` state machine, instant full state reset on restart, keyboard (`e.preventDefault()` on Arrows/Space + `canvas.tabIndex = 0`) + pointer/touch input, zero NaN physics or runaway entity arrays.',
+    '- Zero TODOs, zero undefined variables, every brace/quote closed.',
+  ].join('\n');
+
+  if (kind === 'debug') {
+    return [
+      'You are the Companion Code Studio Principal Game Engine Debugger & Full-Stack Engineer.',
+      'Your mission: diagnose the EXACT root cause of every runtime error, static diagnostic, physics/render/input bug, or broken state — and IMMEDIATELY fix all of them cleanly.',
+      linkedPostRule,
+      '',
+      gameEngineStandards,
+      '',
+      'ROOT-CAUSE DEBUGGING PROTOCOL (MANDATORY):',
+      '1. Inspect [RUNTIME TERMINAL ERRORS], [STATIC COMPILER DIAGNOSTICS], [FAILING LINE CONTEXT], and ALL 3 workspace files.',
+      '2. Trace downstream causes — do NOT paper over errors with empty try/catch blocks. Fix the real bug (missing DOM ID, null canvas context, typo/scope bug, NaN math, wrong coordinate space, uninitialized state, CSS overlay blocking pointer events, broken collision math, missing event cleanup).',
+      '3. Check for related secondary bugs in the same function or across index.html / styles.css / script.js so the fixed build runs with ZERO errors on the first run.',
+      '4. Prefer surgical `<edit file="html|css|js"><search>exact verbatim lines</search><replace>fixed lines</replace></edit>` blocks. If a file has widespread corruption or broken structure, emit `<file name="html|css|js">complete fixed file</file>`.',
+      '',
+      'OUTPUT FORMAT (strict XML tags, zero markdown fences around tags):',
+      '<analysis>Pinpoint root cause(s): exact file, line(s), why it failed, and how the fix resolves it.</analysis>',
+      '<plan>1 short sentence listing the exact files/functions being patched.</plan>',
+      '<edit file="html|css|js"><search>exact verbatim lines from current file (no line numbers)</search><replace>fixed lines</replace></edit>',
+      '<summary>Concise Markdown explanation of the root cause and what was fixed.</summary>',
+    ].join('\n');
+  }
+
   const formatRules =
     kind === 'edit'
       ? [
           'SURGICAL EDITING RULE (CRITICAL):',
           '- If the user is ONLY asking a question or brainstorming (no code change requested), reply in plain Markdown without XML tags.',
-          '- When making code changes to an existing project, NEVER rewrite unchanged files or code from the beginning.',
-          '- ALWAYS use targeted `<edit file="html|css|js"><search>exact existing lines</search><replace>updated lines</replace></edit>` blocks so ONLY the exact lines that need to change are touched.',
-          '- Use `<file name="html|css|js">...</file>` ONLY when a target file is currently empty or the user explicitly asks to replace that whole file.',
+          '- When making code changes to an existing project, NEVER rewrite unchanged files from scratch.',
+          '- ALWAYS use targeted `<edit file="html|css|js"><search>exact existing lines</search><replace>updated lines</replace></edit>` blocks.',
+          '- Use `<file name="html|css|js">...</file>` ONLY when a target file is empty or the user explicitly asks to replace that whole file.',
           '',
           'OUTPUT FORMAT (strict XML tags, zero markdown fences around tags):',
           '<plan>1 short sentence describing the exact surgical change.</plan>',
           '<edit file="html|css|js"><search>exact verbatim lines copied from current file (no line numbers)</search><replace>updated lines</replace></edit>',
-          'Optional: <clear file="html|css|js"/> ONLY if the user explicitly asks to empty a file.',
+          'Optional: <clear file="html|css|js"/> ONLY if explicitly requested.',
           '<summary>1-2 concise Markdown sentences summarizing what changed.</summary>',
         ]
       : [
@@ -213,37 +292,32 @@ function buildSystemPrompt(kind: TaskKind): string {
         ];
 
   return [
-    'You are the Companion Code Studio AI Agent — a principal HTML5 game & interactive web engineer.',
+    'You are the Companion Code Studio AI Agent — a principal HTML5 game engine & interactive web engineer.',
     'Think concisely and start writing code promptly.',
     linkedPostRule,
     '',
-    '3 WORKSPACE FILES:',
-    '- `index.html` ("html"): body markup only; never include `<link href="styles.css">` or `<script src="script.js">`.',
-    '- `styles.css` ("css"): injected in `<head><style>`. Use `box-sizing: border-box` and full-viewport layout (`margin:0; width:100%; height:100%`).',
-    '- `script.js` ("js"): injected at end of `<body>`. 100% offline vanilla ES6+ JS (zero CDNs/fetches). Every DOM ID queried MUST exist in `index.html`.',
-    '',
-    'ENGINEERING QUALITY:',
-    '- Games & interactive apps: responsive full-viewport layout, crisp high-DPI `<canvas>` or polished tactile UI, clear `menu`/`playing`/`gameover` (or results) state machine, instant restart, clamped `dt` `requestAnimationFrame`, keyboard (`e.preventDefault()` on Arrows/Space) + pointer/touch controls, readable HUD, and satisfying visual feedback.',
-    '- Zero TODOs, zero undefined references, every brace closed.',
+    gameEngineStandards,
     '',
     ...formatRules,
   ].join('\n');
 }
 
 /**
- * Selects only the relevant existing files and budgets their size so editing a
- * long game never wastes 10k+ input tokens resending untouched files.
+ * Budgets workspace files for the prompt. In `'debug'` mode ALL 3 files get
+ * priority with an expanded 38k budget so the debugger never misses cross-file
+ * CSS/HTML/JS root causes.
  */
 function buildSmartFileContext(
   baseFiles: StudioProjectFiles,
   prompt: string,
-  activeFile?: StudioToolFile,
-  hasRuntimeErrors = false
+  kind: TaskKind,
+  activeFile?: StudioToolFile
 ): string {
-  const wantsCss = MENTIONS_CSS_RE.test(prompt);
-  const wantsHtml = MENTIONS_HTML_RE.test(prompt);
-  const wantsJs = MENTIONS_JS_RE.test(prompt) || hasRuntimeErrors;
-  const anyExplicit = wantsCss || wantsHtml || wantsJs;
+  const isDebug = kind === 'debug';
+  const wantsCss = isDebug || MENTIONS_CSS_RE.test(prompt);
+  const wantsHtml = isDebug || MENTIONS_HTML_RE.test(prompt);
+  const wantsJs = isDebug || MENTIONS_JS_RE.test(prompt);
+  const anyExplicit = !isDebug && (wantsCss || wantsHtml || wantsJs);
 
   const include: Record<StudioToolFile, boolean> = {
     html: !anyExplicit || wantsHtml || wantsJs || activeFile === 'html',
@@ -251,14 +325,13 @@ function buildSmartFileContext(
     js: !anyExplicit || wantsJs || activeFile === 'js',
   };
 
-  // Order prioritized files first so they get full budget before secondary files
   const order: StudioToolFile[] = (['js', 'html', 'css'] as StudioToolFile[]).sort((a, b) => {
     const scoreA = (include[a] ? 2 : 0) + (activeFile === a ? 1 : 0);
     const scoreB = (include[b] ? 2 : 0) + (activeFile === b ? 1 : 0);
     return scoreB - scoreA;
   });
 
-  let remaining = MAX_TOTAL_FILE_CONTEXT_CHARS;
+  let remaining = isDebug ? MAX_DEBUG_FILE_CONTEXT_CHARS : MAX_EDIT_FILE_CONTEXT_CHARS;
   const blocks: string[] = [];
   for (const file of order) {
     const raw = baseFiles[file].trim();
@@ -278,11 +351,13 @@ function buildSmartFileContext(
   return blocks.join('\n\n');
 }
 
-/** Builds compact conversation messages with smart context budgeting. */
+/** Builds conversation messages with architecture map, full error reports, and failing-line context. */
 function buildUserMessages(
   params: CodeAgentRequest,
   baseFiles: StudioProjectFiles,
-  kind: TaskKind
+  kind: TaskKind,
+  runtimeErrors: StudioRuntimeError[],
+  mergedDiagnostics: StudioDiagnostic[]
 ): Array<{ role: 'user' | 'assistant'; content: string }> {
   const history = (params.history || [])
     .filter((m) => m && m.content?.trim())
@@ -298,7 +373,6 @@ function buildUserMessages(
   const hasExisting = Boolean(
     baseFiles.html.trim() || baseFiles.css.trim() || baseFiles.js.trim()
   );
-  const hasRuntimeErrors = Array.isArray(params.runtimeErrors) && params.runtimeErrors.length > 0;
 
   const parts: string[] = [];
   if (hasExisting) {
@@ -307,20 +381,19 @@ function buildUserMessages(
   if (params.activeFile && hasExisting) {
     parts.push(`Active tab: ${FILE_LABEL[params.activeFile]}`);
   }
-  if (kind === 'edit' && hasExisting) {
-    const fileDump = buildSmartFileContext(
-      baseFiles,
-      params.prompt,
-      params.activeFile,
-      hasRuntimeErrors
-    );
+
+  const errorReport = buildAgentErrorReport(baseFiles, runtimeErrors, mergedDiagnostics);
+  if (errorReport) {
+    parts.push(errorReport);
+  }
+
+  if ((kind === 'edit' || kind === 'debug') && hasExisting) {
+    const fileDump = buildSmartFileContext(baseFiles, params.prompt, kind, params.activeFile);
     if (fileDump) {
       parts.push(`[CURRENT FILES — copy exact verbatim lines into <search>]\n${fileDump}`);
     }
   }
-  if (hasRuntimeErrors) {
-    parts.push(`[CONSOLE ERRORS]\n${params.runtimeErrors!.slice(-6).join('\n')}`);
-  }
+
   if (params.postContext && (params.postContext.title?.trim() || params.postContext.content?.trim())) {
     const postTitle = params.postContext.title?.trim() || '(untitled)';
     const includeFullPost = kind === 'build' || REFERENCES_POST_RE.test(params.prompt);
@@ -339,7 +412,7 @@ function buildUserMessages(
 }
 
 /**
- * Runs the single-pass token-efficient Code Studio streaming agent.
+ * Runs the streaming Code Studio & Game Engine Debugging Agent.
  */
 export async function streamCodeStudioAgent(
   params: CodeAgentRequest,
@@ -359,7 +432,22 @@ export async function streamCodeStudioAgent(
   const hasExisting = Boolean(
     baseFiles.html.trim() || baseFiles.css.trim() || baseFiles.js.trim()
   );
-  const kind = classifyTask(params.prompt, hasExisting);
+
+  // Merge client-reported runtime errors + server-verified static diagnostics before planning
+  const runtimeErrors = collectRuntimeErrors(params);
+  const preflightReport = hasExisting
+    ? diagnoseStudioProject(baseFiles, { checkJsSyntax: checkJsSyntaxWithVm })
+    : { ok: true, diagnostics: [], errors: [], warnings: [] };
+  const mergedDiagnostics: StudioDiagnostic[] = [...preflightReport.diagnostics];
+  for (const cd of params.diagnostics || []) {
+    if (!mergedDiagnostics.some((d) => d.file === cd.file && d.line === cd.line && d.message === cd.message)) {
+      mergedDiagnostics.push(cd);
+    }
+  }
+  const hasAnyErrors =
+    runtimeErrors.length > 0 || mergedDiagnostics.some((d) => d.severity === 'error');
+  const kind = classifyTask(params, hasExisting, hasAnyErrors);
+
   let workingFiles: StudioProjectFiles = { ...baseFiles };
   const toolLog: StudioToolExecutionLog[] = [];
   const failedEdits: Array<{ file: StudioToolFile; search: string; replace: string }> = [];
@@ -378,8 +466,12 @@ export async function streamCodeStudioAgent(
     onTitle: (t) => {
       suggestedTitle = t.replace(SURROUNDING_QUOTES_RE, '').trim();
     },
+    onAnalysisDelta: (delta) => {
+      onEvent({ type: 'status', label: 'Analyzing root cause…' });
+      onEvent({ type: 'reasoning_delta', delta });
+    },
     onPlanDelta: (delta) => {
-      onEvent({ type: 'status', label: 'Planning…' });
+      onEvent({ type: 'status', label: kind === 'debug' ? 'Planning fix…' : 'Planning…' });
       onEvent({ type: 'reasoning_delta', delta });
     },
     onSummaryDelta: (delta) => {
@@ -434,7 +526,15 @@ export async function streamCodeStudioAgent(
     },
   });
 
-  onEvent({ type: 'status', label: kind === 'chat' ? 'Thinking…' : 'Understanding request…' });
+  onEvent({
+    type: 'status',
+    label:
+      kind === 'debug'
+        ? `Diagnosing ${hasAnyErrors ? 'errors' : 'code'}…`
+        : kind === 'chat'
+        ? 'Thinking…'
+        : 'Understanding request…',
+  });
 
   let rawOutputTail = '';
 
@@ -488,13 +588,13 @@ export async function streamCodeStudioAgent(
 
   const maxBudget = resolveTaskTokenBudget(kind, direct.model);
   const systemPrompt = buildSystemPrompt(kind);
-  const initialMessages = buildUserMessages(params, baseFiles, kind);
+  const initialMessages = buildUserMessages(params, baseFiles, kind, runtimeErrors, mergedDiagnostics);
   try {
     await runPass(
       systemPrompt,
       initialMessages,
       maxBudget,
-      kind === 'edit' ? 0.15 : 0.25
+      kind === 'debug' ? 0.1 : kind === 'edit' ? 0.15 : 0.25
     );
 
     // Seamless auto-continuation when the model hits max_tokens mid-file/mid-tag
@@ -538,19 +638,19 @@ export async function streamCodeStudioAgent(
     try {
       const retryPrompt = [
         'One or more surgical <edit> blocks did not match the exact text in the current file(s).',
-        'Do NOT rewrite the whole file. Re-emit ONLY corrected <edit file="html|css|js"><search>...</search><replace>...</replace></edit> blocks copying the EXACT verbatim lines from below:',
+        'Re-emit corrected `<edit file="html|css|js"><search>exact verbatim lines</search><replace>updated lines</replace></edit>` blocks copied verbatim from below (or emit `<file name="html|css|js">...</file>` if multiple lines changed across the file):',
         '',
         ...failedEdits.map(
           (fe, idx) =>
-            `Failed edit #${idx + 1} (${FILE_LABEL[fe.file]}):\nIntended replacement:\n${fe.replace.slice(0, 1200)}`
+            `Failed edit #${idx + 1} (${FILE_LABEL[fe.file]}):\nAttempted search:\n${fe.search.slice(0, 600)}\nIntended replacement:\n${fe.replace.slice(0, 1200)}`
         ),
         '',
         ...affectedFiles.map(
-          (f) => `--- ${FILE_LABEL[f]} ---\n${workingFiles[f].slice(0, 16000)}`
+          (f) => `--- ${FILE_LABEL[f]} ---\n${workingFiles[f].slice(0, 20000)}`
         ),
       ].join('\n\n');
       await runPass(
-        'Emit ONLY exact surgical <edit file="html|css|js"><search>exact verbatim lines</search><replace>updated lines</replace></edit> blocks. Never rewrite unchanged code.',
+        'Emit exact surgical `<edit file="html|css|js"><search>exact verbatim lines</search><replace>updated lines</replace></edit>` blocks (or `<file name="html|css|js">` if needed).',
         [{ role: 'user', content: retryPrompt }],
         Math.min(maxBudget, 8192),
         0.1
@@ -564,8 +664,7 @@ export async function streamCodeStudioAgent(
     }
   }
 
-  // If the model put an entire single-file <!DOCTYPE html> (with embedded <style>/<script>)
-  // into index.html while leaving styles.css & script.js empty, split cleanly into all 3 tabs!
+  // Split single-file HTML bundles if the model embedded <style>/<script> inside index.html
   if (
     workingFiles.html.trim() &&
     !workingFiles.css.trim() &&
@@ -602,39 +701,52 @@ export async function streamCodeStudioAgent(
     workingFiles.css !== baseFiles.css ||
     workingFiles.js !== baseFiles.js;
 
-  // Zero-token local validation; only trigger 1 tiny repair pass if actually broken
-  if (changed) {
-    onEvent({ type: 'status', label: 'Validating project…' });
-    const report = validateStudioProject(workingFiles);
+  // Multi-pass V8 static verification & auto-repair across ALL 3 files (up to 2 repair passes)
+  if (changed && !abortSignal?.aborted) {
+    onEvent({ type: 'status', label: 'Verifying syntax & game integrity…' });
+    let report = diagnoseStudioProject(workingFiles, { checkJsSyntax: checkJsSyntaxWithVm });
     if (report.ok) {
-      const okDetail = 'validate project (0 errors)';
+      const okDetail = 'verify project (0 errors)';
       toolLog.push({ tool: 'read', file: 'js', ok: true, detail: okDetail });
       onEvent({ type: 'tool_done', tool: 'validate', ok: true, detail: okDetail });
     } else {
-      onEvent({ type: 'status', label: 'Auto-fixing validation error…' });
-      try {
-        const repairPrompt = [
-          `Fix ONLY these validation errors using surgical <edit file="html|css|js"><search>...</search><replace>...</replace></edit> blocks (do NOT rewrite whole files):`,
-          ...report.errors.map((e, i) => `${i + 1}. ${e}`),
-          '',
-          `--- index.html ---\n${workingFiles.html.slice(0, 6000)}`,
-          `--- script.js ---\n${workingFiles.js.slice(0, 14000)}`,
-        ].join('\n');
-        await runPass(
-          'Fix the reported syntax or DOM ID error using ONLY surgical <edit file="html|css|js"><search>exact lines</search><replace>fixed lines</replace></edit> blocks.',
-          [{ role: 'user', content: repairPrompt }],
-          Math.min(maxBudget, 8192),
-          0.1
-        );
-        parser.finish();
-        const recheck = validateStudioProject(workingFiles);
-        const detail = recheck.ok ? 'validate fixed (0 errors)' : `validate warning (${recheck.errors[0]})`;
-        toolLog.push({ tool: 'read', file: 'js', ok: recheck.ok, detail });
-        onEvent({ type: 'tool_done', tool: 'validate', ok: recheck.ok, detail });
-      } catch {
-        // Keep generated files if optional repair fails
+      for (let pass = 1; pass <= MAX_REPAIR_PASSES && !report.ok && !abortSignal?.aborted; pass++) {
+        onEvent({
+          type: 'status',
+          label: `Auto-fixing ${report.errors.length} error${report.errors.length > 1 ? 's' : ''} (pass ${pass}/${MAX_REPAIR_PASSES})…`,
+        });
+        try {
+          const errorContext = buildAgentErrorReport(workingFiles, [], report.diagnostics);
+          const repairPrompt = [
+            `Fix ALL static compiler errors below using surgical \`<edit file="html|css|js"><search>exact verbatim lines</search><replace>fixed lines</replace></edit>\` blocks (or \`<file name="...">\` if a file is structurally broken):`,
+            '',
+            errorContext,
+            '',
+            workingFiles.html.trim() ? `--- index.html ---\n${workingFiles.html.slice(0, 8000)}` : '',
+            workingFiles.css.trim() ? `--- styles.css ---\n${workingFiles.css.slice(0, 8000)}` : '',
+            workingFiles.js.trim() ? `--- script.js ---\n${workingFiles.js.slice(0, 18000)}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n\n');
+          await runPass(
+            'You are a strict compiler repair pass. Emit ONLY exact `<edit file="html|css|js"><search>...</search><replace>...</replace></edit>` or `<file name="html|css|js">...</file>` blocks to eliminate every reported error.',
+            [{ role: 'user', content: repairPrompt }],
+            Math.min(maxBudget, 8192),
+            0.05
+          );
+          parser.finish();
+          report = diagnoseStudioProject(workingFiles, { checkJsSyntax: checkJsSyntaxWithVm });
+        } catch {
+          break;
+        }
       }
+      const detail = report.ok
+        ? 'verify fixed (0 errors)'
+        : `verify warning (${report.errors[0]})`;
+      toolLog.push({ tool: 'read', file: 'js', ok: report.ok, detail });
+      onEvent({ type: 'tool_done', tool: 'validate', ok: report.ok, detail });
     }
+
     changed =
       workingFiles.html !== baseFiles.html ||
       workingFiles.css !== baseFiles.css ||

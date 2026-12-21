@@ -78,9 +78,13 @@ export const ACCIDENTAL_FENCE_RE = /^```[a-zA-Z]*\n([\s\S]*?)\n```$/;
 // Streaming XML & fenced-code parser patterns
 // ---------------------------------------------------------------------------
 
-/** Matches opening Code Studio XML tags (`<title>`, `<plan>`, `<summary>`, `<file>`, `<edit>`, `<clear>`). */
+/** Detects user requests to analyze, debug, or fix bugs/crashes/broken game behavior. */
+export const DEBUG_INTENT_RE =
+  /\b(fix|bug|bugs|error|errors|crash|crashing|broken|not working|doesn'?t work|won'?t start|won'?t run|freeze|stuck|nan|undefined|null|exception|debug|diagnose|repair|troubleshoot|glitch|black screen|blank screen)\b/i;
+
+/** Matches opening Code Studio XML tags (`<title>`, `<analysis>`, `<plan>`, `<summary>`, `<file>`, `<edit>`, `<clear>`). */
 export const CODE_OPEN_XML_RE =
-  /<(title|plan|summary|file|edit|clear)(?:\s+[^>]*?(?:name|file|path)\s*=\s*["']([^"']+)["'][^>]*|\s*?)(\/?)>/i;
+  /<(title|analysis|plan|summary|file|edit|clear)(?:\s+[^>]*?(?:name|file|path)\s*=\s*["']([^"']+)["'][^>]*|\s*?)(\/?)>/i;
 
 /** Matches opening fenced code blocks (` ```html `, ` ```css `, ` ```js `, ` ```javascript `). */
 export const CODE_OPEN_FENCE_RE = /```(html|htm|css|js|javascript)\s*\n/i;
@@ -96,7 +100,7 @@ export const WRITE_OPEN_XML_RE =
   /<(plan|title|category|content|edit|clear|summary)\s*(\/?)>/i;
 
 /** Extracts `<search>...</search>` inside an `<edit>` block. */
-export const EDIT_SEARCH_TAG_RE = /<search>([\s\S]*?)<\/search>/i;
+export const EDIT_SEARCH_TAG_RE = /<search(?:\s[^>]*)?>([\s\S]*?)<\/search>/i;
 
 /** Extracts `<replace>...</replace>` inside an `<edit>` block. */
-export const EDIT_REPLACE_TAG_RE = /<replace>([\s\S]*?)<\/replace>/i;
+export const EDIT_REPLACE_TAG_RE = /<replace(?:\s[^>]*)?>([\s\S]*?)<\/replace>/i;
