@@ -198,10 +198,22 @@ export async function streamCodeStudioAgent(
         onEvent({ type: 'tool_done', tool: 'update', file, ok: false, detail: failDetail });
       }
     },
+    onEditMalformed: (file, rawEdit) => {
+      const failDetail = `update ${FILE_LABEL[file]} (malformed edit block)`;
+      failedEdits.push({ file, search: rawEdit.slice(0, 600), replace: rawEdit.slice(0, 1200) });
+      toolLog.push({ tool: 'update', file, ok: false, detail: failDetail });
+      onEvent({ type: 'tool_done', tool: 'update', file, ok: false, detail: failDetail });
+    },
     onClearFile: (file) => {
+      const prev = workingFiles[file];
       workingFiles = { ...workingFiles, [file]: '' };
       const detail = `clear ${FILE_LABEL[file]}`;
       toolLog.push({ tool: 'clear', file, ok: true, detail });
+      if (prev) {
+        const diff = buildCompactDiff(FILE_LABEL[file], prev, '', file);
+        changes.push(diff);
+        onEvent({ type: 'change_diff', change: diff });
+      }
       onEvent({ type: 'file_update', file, content: '', detail, ok: true });
     },
   });
@@ -307,23 +319,22 @@ export async function streamCodeStudioAgent(
     try {
       const retryPrompt = [
         'One or more surgical <edit> blocks did not match the exact text in the current file(s).',
-        'Likely reason: whitespace mismatch, slightly edited lines, or wrong file name.',
-        'Re-emit corrected `<edit file="html|css|js"><search>exact verbatim lines</search><replace>updated lines</replace></edit>` blocks copied verbatim from below (or `<file name="html|css|js">...</file>` only if multiple sections across that file changed):',
+        'Re-emit corrected `<edit file="html|css|js"><search>exact verbatim lines</search><replace>updated lines</replace></edit>` blocks copied verbatim from the current file below (OR emit `<file name="html|css|js">full updated file</file>` if many lines changed):',
         '',
         ...failedEdits.map(
           (fe, idx) =>
-            `Failed edit #${idx + 1} (${FILE_LABEL[fe.file]}):\nAttempted search:\n${fe.search.slice(0, 600)}\nIntended replacement:\n${fe.replace.slice(0, 1200)}`
+            `Failed edit #${idx + 1} (${FILE_LABEL[fe.file]}):\nAttempted search:\n${fe.search.slice(0, 800)}\nIntended replacement:\n${fe.replace.slice(0, 1400)}`
         ),
         '',
         ...affectedFiles.map(
-          (f) => `--- ${FILE_LABEL[f]} (${workingFiles[f].split('\n').length} lines) ---\n${workingFiles[f].slice(0, 22000)}`
+          (f) => `--- ${FILE_LABEL[f]} (${workingFiles[f].split('\n').length} lines) ---\n${workingFiles[f].slice(0, 48000)}`
         ),
       ].join('\n\n');
       await runPass(
-        'Emit exact surgical `<edit file="html|css|js"><search>exact verbatim lines</search><replace>updated lines</replace></edit>` blocks (no line numbers).',
+        'Emit ONLY exact `<edit file="html|css|js"><search>exact verbatim lines</search><replace>updated lines</replace></edit>` blocks (no line numbers) or `<file name="html|css|js">...</file>`. Do NOT chat.',
         [{ role: 'user', content: retryPrompt }],
-        Math.min(maxBudget, 8192),
-        0.08
+        Math.min(maxBudget, 12288),
+        0.05
       );
       parser.finish();
     } catch {
@@ -331,6 +342,48 @@ export async function streamCodeStudioAgent(
     }
     if (failedEdits.length > retryCountBefore) {
       failedEdits.splice(retryCountBefore);
+    }
+  }
+
+  // Automatic apply recovery: if the user asked for an edit/fix/build and the model
+  // described changes in prose without emitting ANY <edit>/<file> XML tags, apply them now!
+  const preRecoveryChanged =
+    workingFiles.html !== baseFiles.html ||
+    workingFiles.css !== baseFiles.css ||
+    workingFiles.js !== baseFiles.js;
+  const claimedEditInProse =
+    /\b(updated|edited|changed|modified|added|fixed|replaced|implemented|refactored|i'?ve\s+(?:updated|edited|added|fixed|changed)|i\s+have\s+(?:updated|edited|added|fixed|changed))\b/i.test(
+      summaryText
+    );
+  if (
+    !preRecoveryChanged &&
+    kind !== 'chat' &&
+    !abortSignal?.aborted &&
+    (claimedEditInProse || params.mode === 'edit' || params.mode === 'debug' || params.mode === 'build')
+  ) {
+    onEvent({ type: 'status', label: 'Applying edits to files…' });
+    try {
+      const fileBlocks = (['html', 'css', 'js'] as StudioToolFile[])
+        .filter((f) => workingFiles[f].trim().length > 0)
+        .map((f) => `--- ${FILE_LABEL[f]} ---\n${workingFiles[f].slice(0, 28000)}`)
+        .join('\n\n');
+      const applyPrompt = [
+        `User request: ${params.prompt}`,
+        '',
+        'You responded in text without emitting `<edit>` or `<file>` XML tags, so ZERO files were updated.',
+        'Apply the requested change NOW using exact `<edit file="html|css|js"><search>exact verbatim lines</search><replace>updated lines</replace></edit>` blocks (or `<file name="html|css|js">...</file>` if creating a new/empty file). Emit ONLY XML tags.',
+        '',
+        fileBlocks,
+      ].join('\n');
+      await runPass(
+        'Emit ONLY `<edit file="html|css|js"><search>...</search><replace>...</replace></edit>` or `<file name="html|css|js">...</file>` XML blocks. Zero prose outside XML tags.',
+        [{ role: 'user', content: applyPrompt }],
+        Math.min(maxBudget, 12288),
+        0.08
+      );
+      parser.finish();
+    } catch {
+      // Handled by honesty guard below
     }
   }
 
@@ -460,14 +513,22 @@ export async function streamCodeStudioAgent(
       ? `Updated ${changes.map((c) => `\`${c.label}\` (+${c.added}/-${c.removed})`).join(', ')}. Click Run to test the change and let me know what you'd like to tweak next.`
       : 'Updated your Code Studio files. Let me know what you would like to change next!';
 
+  // Strict Honesty Guard: never tell the user "I edited your files" if zero bytes changed!
+  let finalSummary = trimmedSummary || synthesizedSummary;
+  if (!changed && (failedEdits.length > 0 || (kind !== 'chat' && claimedEditInProse))) {
+    finalSummary =
+      'No code files were modified because the edit patch could not be matched cleanly to your current files. Try asking again with the exact function/element name, or switch mode to **Build** to rewrite the target file.';
+  }
+
   const result: CodeAgentResult = {
     html: workingFiles.html,
     css: workingFiles.css,
     js: workingFiles.js,
-    summary: trimmedSummary || synthesizedSummary,
+    summary: finalSummary,
     title: suggestedTitle,
     changed,
     toolLog,
+    changes,
     usage: totalUsage.totalTokens > 0 ? totalUsage : undefined,
   };
 

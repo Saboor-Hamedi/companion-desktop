@@ -13,6 +13,7 @@ import {
   CODE_CLOSE_FENCE_RE,
   CODE_OPEN_FENCE_RE,
   CODE_OPEN_XML_RE,
+  EDIT_CONFLICT_MARKER_RE,
   EDIT_REPLACE_TAG_RE,
   EDIT_SEARCH_TAG_RE,
   TRAILING_BACKTICK_RUN_RE,
@@ -33,6 +34,7 @@ export interface StreamParserCallbacks {
   onFileProgress?: (file: StudioToolFile, contentSoFar: string) => void;
   onFileComplete?: (file: StudioToolFile, content: string) => void;
   onEditComplete?: (edit: ParsedEditBlock) => void;
+  onEditMalformed?: (file: StudioToolFile, rawEdit: string) => void;
   onClearFile?: (file: StudioToolFile) => void;
 }
 
@@ -84,6 +86,32 @@ export class CodeStreamParser {
     return this.state.mode !== 'root';
   }
 
+  /** Extracts search/replace pair from an `<edit>` body using XML tags or conflict markers. */
+  private emitParsedEdit(file: StudioToolFile, rawEdit: string): void {
+    const searchMatch = rawEdit.match(EDIT_SEARCH_TAG_RE);
+    const replaceMatch = rawEdit.match(EDIT_REPLACE_TAG_RE);
+    if (searchMatch && replaceMatch) {
+      this.cb.onEditComplete?.({
+        file,
+        search: stripAccidentalFences(searchMatch[1]).replace(/^\n/, '').replace(/\n$/, ''),
+        replace: stripAccidentalFences(replaceMatch[1]).replace(/^\n/, '').replace(/\n$/, ''),
+      });
+      return;
+    }
+    const conflictMatch = rawEdit.match(EDIT_CONFLICT_MARKER_RE);
+    if (conflictMatch) {
+      this.cb.onEditComplete?.({
+        file,
+        search: conflictMatch[1].replace(/^\n/, '').replace(/\n$/, ''),
+        replace: conflictMatch[2].replace(/^\n/, '').replace(/\n$/, ''),
+      });
+      return;
+    }
+    if (rawEdit.trim()) {
+      this.cb.onEditMalformed?.(file, rawEdit);
+    }
+  }
+
   /** Flushes any remaining buffered text when the stream finishes. */
   finish(): void {
     this.drain(true);
@@ -92,6 +120,8 @@ export class CodeStreamParser {
       if (finalCode.trim()) {
         this.cb.onFileComplete?.(this.state.file, finalCode);
       }
+    } else if (this.state.mode === 'edit' && this.state.buf.trim()) {
+      this.emitParsedEdit(this.state.file, this.state.buf);
     } else if (this.state.mode === 'title' && this.state.buf.trim()) {
       this.cb.onTitle?.(this.state.buf.trim());
     }
@@ -247,15 +277,7 @@ export class CodeStreamParser {
           this.cb.onFileComplete?.(this.state.file, full);
         } else if (this.state.mode === 'edit') {
           const fullEdit = this.state.buf + inner;
-          const searchMatch = fullEdit.match(EDIT_SEARCH_TAG_RE);
-          const replaceMatch = fullEdit.match(EDIT_REPLACE_TAG_RE);
-          if (searchMatch && replaceMatch) {
-            this.cb.onEditComplete?.({
-              file: this.state.file,
-              search: searchMatch[1].replace(/^\n/, '').replace(/\n$/, ''),
-              replace: replaceMatch[1].replace(/^\n/, '').replace(/\n$/, ''),
-            });
-          }
+          this.emitParsedEdit(this.state.file, fullEdit);
         }
         this.state = { mode: 'root' };
         continue;

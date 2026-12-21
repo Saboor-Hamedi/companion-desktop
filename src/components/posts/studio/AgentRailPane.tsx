@@ -77,6 +77,7 @@ export interface AgentRailPaneProps {
   onClear?: () => void;
   onDropUrl?: (url: string) => void;
   onRestoreCheckpoint?: (id: string) => void;
+  onJumpToFileLine?: (file: 'html' | 'css' | 'js', line: number) => void;
   onRevert: () => void;
   onCollapse: () => void;
 }
@@ -166,6 +167,7 @@ export function AgentRailPane({
   onClear,
   onDropUrl,
   onRestoreCheckpoint,
+  onJumpToFileLine,
   onRevert,
   onCollapse,
 }: AgentRailPaneProps) {
@@ -554,7 +556,12 @@ export function AgentRailPane({
                       {msg.changes && msg.changes.length > 0 && (
                         <div className="space-y-1">
                           {msg.changes.map((chg) => (
-                            <ChangeDiffCard key={chg.id} change={chg} />
+                            <ChangeDiffCard
+                              key={chg.id}
+                              change={chg}
+                              defaultOpen={msgIdx === messages.length - 1}
+                              onJumpToFileLine={onJumpToFileLine}
+                            />
                           ))}
                         </div>
                       )}

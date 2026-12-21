@@ -7,10 +7,13 @@ import {
 } from '../server/services/agentContextUtils.ts';
 import {
   buildCompactDiff,
+  buildSmartFileContext,
   buildSystemPrompt,
   classifyTask,
   formatFriendlyAiError,
 } from '../server/services/codeAgentSupport.ts';
+import { CodeStreamParser } from '../server/services/codeStreamParser.ts';
+import { applyStudioToolCalls } from '../src/utils/studioTools.ts';
 import {
   extractUrlsFromText,
   isSafePublicUrl,
@@ -128,7 +131,7 @@ describe('Agent Context Engineering Utilities', () => {
 });
 
 describe('Code Studio Diff & Intent Classification', () => {
-  it('computes compact line-level diffs accurately', () => {
+  it('computes compact line-level diffs with exact line numbers accurately', () => {
     const diff = buildCompactDiff(
       'script.js',
       'const a = 1;\nconst speed = 4;\nconst b = 2;',
@@ -137,9 +140,51 @@ describe('Code Studio Diff & Intent Classification', () => {
     );
     assert.equal(diff.removed, 1);
     assert.equal(diff.added, 2);
+    assert.equal(diff.startLine, 2);
+    assert.equal(diff.endLine, 3);
     assert.ok(diff.lines.includes('- const speed = 4;'));
     assert.ok(diff.lines.includes('+ const speed = 8;'));
     assert.ok(diff.lines.includes('+ const boost = true;'));
+  });
+
+  it('applies surgical edits even with accidental line-number prefixes and parses alternate edit tags', () => {
+    const res = applyStudioToolCalls(
+      { html: '', css: '', js: 'function init() {\n  initMascot();\n  updateHud();\n}' },
+      [
+        {
+          tool: 'update',
+          file: 'js',
+          target: '2:   initMascot();\n3:   updateHud();',
+          replacement: '2:   initMascot("nuri");\n3:   updateHud();',
+        },
+      ]
+    );
+    assert.equal(res.appliedCount, 1);
+    assert.match(res.files.js, /initMascot\("nuri"\);/);
+
+    const parsedEdits: Array<{ file: string; search: string; replace: string }> = [];
+    const parser = new CodeStreamParser({
+      onEditComplete: (e) => parsedEdits.push(e),
+    });
+    parser.push('<edit file=js><old>const a = 1;</old><new>const a = 2;</new></edit>');
+    parser.push('<edit file="html">\n<<<<<<< SEARCH\n<h1>Old</h1>\n=======\n<h1>New</h1>\n>>>>>>> REPLACE\n</edit>');
+    parser.finish();
+    assert.equal(parsedEdits.length, 2);
+    assert.equal(parsedEdits[0].file, 'js');
+    assert.equal(parsedEdits[0].replace, 'const a = 2;');
+    assert.equal(parsedEdits[1].file, 'html');
+    assert.equal(parsedEdits[1].replace, '<h1>New</h1>');
+
+    // Never blinds script.js during edit mode just because prompt mentions an HTML word
+    const bigJs = Array.from({ length: 240 }, (_, i) => `const line${i} = ${i};`).join('\n');
+    const ctx = buildSmartFileContext(
+      { html: '<button id="go">Go</button>', css: 'body {}', js: bigJs },
+      'Update the button text and Nuri character',
+      'edit',
+      'html'
+    );
+    assert.match(ctx, /--- script\.js \(240 lines\) ---/);
+    assert.match(ctx, /const line239 = 239;/);
   });
 
   it('keeps pure questions in chat mode and does not hijack unrelated edits on stale errors', () => {

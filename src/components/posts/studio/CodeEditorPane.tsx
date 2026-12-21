@@ -1,12 +1,14 @@
 /**
  * @file src/components/posts/studio/CodeEditorPane.tsx
- * Robust syntax-highlighted 3-file IDE editor (`index.html`, `styles.css`,
- * `script.js`) with inline diagnostic gutter markers, click-to-jump line
- * targeting, in-editor Find (`Ctrl/Cmd+F`), Undo/Redo, smart indentation
- * (`Tab`, `Shift+Tab`, `Enter`), and drag-and-drop file import.
+ * CodeMirror 6 3-file IDE editor (`index.html`, `styles.css`, `script.js`)
+ * with zero-drift native selection, `scrollPastEnd()` bottom-line editing,
+ * inline diagnostic highlights, live AI-edit green line markers, click-to-jump
+ * line targeting, in-editor Find (`Ctrl/Cmd+F`), Undo/Redo, and file import.
  * Modularization rule: keep every source file strictly <= 700 lines.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Compartment, EditorSelection } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
 import {
   AlertCircle,
   AlertTriangle,
@@ -25,10 +27,18 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { placeholder as cmPlaceholder } from '@codemirror/view';
+import { useTheme } from '../../../context/ThemeContext.tsx';
 import type { StudioProjectFiles } from '../../../types/index.ts';
 import type { StarterTemplateKey, StudioFileKey } from '../../../utils/codeCompiler.ts';
 import type { StudioDiagnostic } from '../../../utils/studioDiagnostics.ts';
-import { highlightStudioCode } from '../../../utils/codeHighlight.ts';
+import {
+  buildStudioEditorTheme,
+  createStudioEditorView,
+  getHighlightExtension,
+  getLanguageExtension,
+  setLineDecorationsEffect,
+} from './codemirrorSetup.ts';
 
 const FILE_TABS: Array<{ key: StudioFileKey; label: string; placeholder: string }> = [
   {
@@ -54,6 +64,12 @@ export interface EditorJumpTarget {
   seq: number;
 }
 
+export interface AgentChangedRange {
+  start: number;
+  end: number;
+  seq: number;
+}
+
 export interface CodeEditorPaneProps {
   files: StudioProjectFiles;
   activeFile: StudioFileKey;
@@ -62,6 +78,7 @@ export interface CodeEditorPaneProps {
   diagnostics: StudioDiagnostic[];
   runtimeErrorLines?: Partial<Record<StudioFileKey, Record<number, string>>>;
   jumpTarget?: EditorJumpTarget | null;
+  agentChangedLines?: Partial<Record<StudioFileKey, AgentChangedRange>>;
   canUndo?: boolean;
   canRedo?: boolean;
   onUndo?: () => void;
@@ -77,11 +94,9 @@ export interface CodeEditorPaneProps {
   onReopenAgent?: () => void;
 }
 
-const LINE_HEIGHT_PX = 20;
-
 /**
- * Renders the syntax-highlighted 3-file editor pane with diagnostic gutter,
- * inline find bar, cursor coordinates, and jump-to-line support.
+ * Renders the CodeMirror 6 3-file editor pane with diagnostic line highlights,
+ * AI-edit green line markers, inline find bar, cursor coordinates, and jump-to-line.
  */
 export function CodeEditorPane({
   files,
@@ -91,6 +106,7 @@ export function CodeEditorPane({
   diagnostics,
   runtimeErrorLines,
   jumpTarget,
+  agentChangedLines,
   canUndo = false,
   canRedo = false,
   onUndo,
@@ -105,12 +121,24 @@ export function CodeEditorPane({
   onReopenPreview,
   onReopenAgent,
 }: CodeEditorPaneProps) {
+  const { preferences } = useTheme();
+  const isDark = preferences.readingTheme === 'night';
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const templatesMenuRef = useRef<HTMLDivElement | null>(null);
-  const preRef = useRef<HTMLPreElement | null>(null);
-  const gutterRef = useRef<HTMLDivElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const editorHostRef = useRef<HTMLDivElement | null>(null);
+  const viewRef = useRef<EditorView | null>(null);
   const findInputRef = useRef<HTMLInputElement | null>(null);
+
+  const langCompartmentRef = useRef(new Compartment());
+  const themeCompartmentRef = useRef(new Compartment());
+  const highlightCompartmentRef = useRef(new Compartment());
+  const placeholderCompartmentRef = useRef(new Compartment());
+
+  const onChangeRef = useRef(onChangeActiveCode);
+  const onRunRef = useRef(onRunShortcut);
+  onChangeRef.current = onChangeActiveCode;
+  onRunRef.current = onRunShortcut;
 
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
@@ -139,11 +167,10 @@ export function CodeEditorPane({
   }, [templatesOpen]);
 
   const currentCode = files[activeFile];
-  const lines = useMemo(() => currentCode.split('\n'), [currentCode]);
-  const lineCount = Math.max(1, lines.length);
-  const highlightedHtml = useMemo(
-    () => highlightStudioCode(currentCode, activeFile),
-    [currentCode, activeFile]
+  const lineCount = useMemo(() => Math.max(1, currentCode.split('\n').length), [currentCode]);
+  const activeTabMeta = useMemo(
+    () => FILE_TABS.find((t) => t.key === activeFile) || FILE_TABS[0],
+    [activeFile]
   );
 
   // Build per-file diagnostic counts and active-file line -> severity/message lookup
@@ -186,7 +213,6 @@ export function CodeEditorPane({
     return map;
   }, [activeFile, diagnostics, runtimeErrorLines]);
 
-  // Compute all match character offsets for the Find bar
   const findMatches = useMemo(() => {
     const q = findQuery.trim().toLowerCase();
     if (!q || !currentCode) return [];
@@ -203,136 +229,131 @@ export function CodeEditorPane({
     return out;
   }, [currentCode, findQuery]);
 
-  const syncScrollTo = useCallback((top: number, left = 0) => {
-    if (textareaRef.current) {
-      textareaRef.current.scrollTop = top;
-      textareaRef.current.scrollLeft = left;
-    }
-    if (preRef.current) {
-      preRef.current.scrollTop = top;
-      preRef.current.scrollLeft = left;
-    }
-    if (gutterRef.current) {
-      gutterRef.current.scrollTop = top;
-    }
+  /** Mount CodeMirror 6 once and tear down cleanly on unmount. */
+  useEffect(() => {
+    const host = editorHostRef.current;
+    if (!host) return;
+    const view = createStudioEditorView({
+      parent: host,
+      doc: currentCode,
+      file: activeFile,
+      placeholderText: activeTabMeta.placeholder,
+      isDark,
+      languageCompartment: langCompartmentRef.current,
+      themeCompartment: themeCompartmentRef.current,
+      highlightCompartment: highlightCompartmentRef.current,
+      placeholderCompartment: placeholderCompartmentRef.current,
+      onChange: (nextVal) => onChangeRef.current(nextVal),
+      onCursorChange: (pos) => setCursorPos(pos),
+      onRunShortcut: () => onRunRef.current(),
+      onOpenFind: () => {
+        setFindOpen(true);
+        requestAnimationFrame(() => findInputRef.current?.focus());
+      },
+    });
+    viewRef.current = view;
+    return () => {
+      view.destroy();
+      viewRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** Jumps to a specific 1-based line when triggered from Terminal / Problems. */
+  /** Sync language & placeholder when switching between index.html / styles.css / script.js. */
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: [
+        langCompartmentRef.current.reconfigure(getLanguageExtension(activeFile)),
+        placeholderCompartmentRef.current.reconfigure(cmPlaceholder(activeTabMeta.placeholder)),
+      ],
+    });
+  }, [activeFile, activeTabMeta.placeholder]);
+
+  /** Sync Light/Dark theme compartments when theme toggles. */
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: [
+        themeCompartmentRef.current.reconfigure(buildStudioEditorTheme(isDark)),
+        highlightCompartmentRef.current.reconfigure(getHighlightExtension(isDark)),
+      ],
+    });
+  }, [isDark]);
+
+  /** Sync external file content changes (tab switch, agent edits, undo/redo, starter templates). */
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const existing = view.state.doc.toString();
+    if (existing === currentCode) return;
+    view.dispatch({
+      changes: { from: 0, to: existing.length, insert: currentCode },
+    });
+  }, [currentCode, activeFile]);
+
+  /** Sync inline error/warning, jump-flash, and AI-edited line decorations. */
+  const activeChangedRange = agentChangedLines?.[activeFile] || null;
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const errorLines: number[] = [];
+    const warningLines: number[] = [];
+    for (const [ln, info] of activeLineIssues.entries()) {
+      if (info.severity === 'error') errorLines.push(ln);
+      else warningLines.push(ln);
+    }
+    view.dispatch({
+      effects: setLineDecorationsEffect.of({
+        errorLines,
+        warningLines,
+        flashLine: highlightedLine,
+        changedRange: activeChangedRange
+          ? { start: activeChangedRange.start, end: activeChangedRange.end }
+          : null,
+      }),
+    });
+  }, [activeLineIssues, highlightedLine, activeChangedRange, currentCode]);
+
+  /** Jumps smoothly to a specific 1-based line from Terminal, Problems, or Diff cards. */
   useEffect(() => {
     if (!jumpTarget || jumpTarget.file !== activeFile) return;
-    const targetLine = Math.max(1, Math.min(jumpTarget.line, lineCount));
-    const ta = textareaRef.current;
-    if (ta) {
-      let charOffset = 0;
-      for (let i = 0; i < targetLine - 1; i++) {
-        charOffset += (lines[i]?.length ?? 0) + 1;
-      }
-      const targetScrollTop = Math.max(0, (targetLine - 5) * LINE_HEIGHT_PX);
-      syncScrollTo(targetScrollTop, 0);
-      ta.focus();
-      ta.setSelectionRange(charOffset, charOffset + (lines[targetLine - 1]?.length ?? 0));
-      setCursorPos({ line: targetLine, col: 1 });
-    }
+    const view = viewRef.current;
+    if (!view) return;
+    const targetLine = Math.max(1, Math.min(jumpTarget.line, view.state.doc.lines));
+    const lineInfo = view.state.doc.line(targetLine);
+    view.dispatch({
+      selection: EditorSelection.single(lineInfo.from, lineInfo.to),
+      effects: EditorView.scrollIntoView(lineInfo.from, { y: 'center' }),
+    });
+    view.focus();
+    setCursorPos({ line: targetLine, col: 1 });
     setHighlightedLine(targetLine);
-    const timer = window.setTimeout(() => setHighlightedLine(null), 2200);
+    const timer = window.setTimeout(() => setHighlightedLine(null), 2400);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jumpTarget?.seq, activeFile]);
 
-  /** Selects the `idx`-th find match inside the textarea. */
+  /** Selects the `idx`-th find match cleanly inside CodeMirror and centers it. */
   const selectFindMatch = useCallback(
     (idx: number) => {
-      if (!findMatches.length || !textareaRef.current) return;
+      const view = viewRef.current;
+      if (!findMatches.length || !view) return;
       const wrapped = ((idx % findMatches.length) + findMatches.length) % findMatches.length;
       setFindIndex(wrapped);
-      const start = findMatches[wrapped];
-      const end = start + findQuery.trim().length;
-      const lineNum = currentCode.slice(0, start).split('\n').length;
-      const scrollTop = Math.max(0, (lineNum - 5) * LINE_HEIGHT_PX);
-      syncScrollTo(scrollTop, 0);
-      textareaRef.current.setSelectionRange(start, end);
-      setCursorPos({ line: lineNum, col: start - currentCode.lastIndexOf('\n', start - 1) });
-    },
-    [currentCode, findMatches, findQuery, syncScrollTo]
-  );
-
-  /** Updates cursor Ln/Col on click or caret movement. */
-  const updateCursorCoords = (el: HTMLTextAreaElement) => {
-    const pos = el.selectionStart || 0;
-    const before = el.value.slice(0, pos);
-    const lastNl = before.lastIndexOf('\n');
-    const line = before.split('\n').length;
-    const col = pos - lastNl;
-    setCursorPos({ line, col });
-  };
-
-  /** Synchronizes the highlight overlay and line-number gutter with textarea scroll. */
-  const handleScrollSync = (e: React.UIEvent<HTMLTextAreaElement>) => {
-    const { scrollTop, scrollLeft } = e.currentTarget;
-    if (preRef.current) {
-      preRef.current.scrollTop = scrollTop;
-      preRef.current.scrollLeft = scrollLeft;
-    }
-    if (gutterRef.current) {
-      gutterRef.current.scrollTop = scrollTop;
-    }
-  };
-
-  /** Handles Tab/Shift+Tab indentation, Enter auto-indent, Ctrl/Cmd+F Find, and Ctrl/Cmd+Enter run. */
-  const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    const target = e.currentTarget;
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
-      e.preventDefault();
-      setFindOpen(true);
-      requestAnimationFrame(() => findInputRef.current?.focus());
-      return;
-    }
-    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-      e.preventDefault();
-      onRunShortcut();
-      return;
-    }
-    if (e.key === 'Tab') {
-      e.preventDefault();
-      const start = target.selectionStart;
-      const end = target.selectionEnd;
-      if (e.shiftKey) {
-        const lineStart = target.value.lastIndexOf('\n', start - 1) + 1;
-        if (target.value.slice(lineStart, lineStart + 2) === '  ') {
-          const updated = target.value.slice(0, lineStart) + target.value.slice(lineStart + 2);
-          onChangeActiveCode(updated);
-          requestAnimationFrame(() => {
-            target.selectionStart = Math.max(lineStart, start - 2);
-            target.selectionEnd = Math.max(lineStart, end - 2);
-          });
-        }
-      } else {
-        const updated = `${target.value.slice(0, start)}  ${target.value.slice(end)}`;
-        onChangeActiveCode(updated);
-        requestAnimationFrame(() => {
-          target.selectionStart = target.selectionEnd = start + 2;
-        });
-      }
-      return;
-    }
-    if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
-      e.preventDefault();
-      const start = target.selectionStart;
-      const end = target.selectionEnd;
-      const lineStart = target.value.lastIndexOf('\n', start - 1) + 1;
-      const currentLine = target.value.slice(lineStart, start);
-      const indentMatch = currentLine.match(/^[ \t]*/);
-      let indent = indentMatch ? indentMatch[0] : '';
-      if (/[\{\[\(]\s*$/.test(currentLine)) indent += '  ';
-      const insertion = `\n${indent}`;
-      const updated = `${target.value.slice(0, start)}${insertion}${target.value.slice(end)}`;
-      onChangeActiveCode(updated);
-      requestAnimationFrame(() => {
-        target.selectionStart = target.selectionEnd = start + insertion.length;
-        updateCursorCoords(target);
+      const from = findMatches[wrapped];
+      const to = Math.min(view.state.doc.length, from + findQuery.trim().length);
+      view.dispatch({
+        selection: EditorSelection.single(from, to),
+        effects: EditorView.scrollIntoView(from, { y: 'center' }),
       });
-    }
-  };
+      const lineObj = view.state.doc.lineAt(from);
+      setCursorPos({ line: lineObj.number, col: from - lineObj.from + 1 });
+    },
+    [findMatches, findQuery]
+  );
 
   const cursorIssue = activeLineIssues.get(cursorPos.line);
 
@@ -351,6 +372,7 @@ export function CodeEditorPane({
             const active = activeFile === tab.key;
             const filled = Boolean(files[tab.key].trim());
             const stats = fileErrorCounts[tab.key];
+            const recentlyEdited = Boolean(agentChangedLines?.[tab.key]);
             return (
               <button
                 key={tab.key}
@@ -379,6 +401,13 @@ export function CodeEditorPane({
                   >
                     {stats.warnings}
                   </span>
+                ) : recentlyEdited ? (
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: '#16a34a' }}
+                    title="Updated by Agent"
+                  />
                 ) : filled ? (
                   <span
                     aria-hidden="true"
@@ -398,7 +427,7 @@ export function CodeEditorPane({
           })}
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex shrink-0 items-center gap-1">
           <input
             ref={fileInputRef}
             type="file"
@@ -627,10 +656,10 @@ export function CodeEditorPane({
                 selectFindMatch(e.shiftKey ? findIndex - 1 : findIndex + 1);
               } else if (e.key === 'Escape') {
                 setFindOpen(false);
-                textareaRef.current?.focus();
+                viewRef.current?.focus();
               }
             }}
-            placeholder={`Find in ${FILE_TABS.find((t) => t.key === activeFile)?.label}…`}
+            placeholder={`Find in ${activeTabMeta.label}…`}
             className="min-w-0 flex-1 border-0 bg-transparent font-mono text-[11px] outline-none"
             style={{ color: 'var(--text-primary)' }}
           />
@@ -668,7 +697,7 @@ export function CodeEditorPane({
             type="button"
             onClick={() => {
               setFindOpen(false);
-              textareaRef.current?.focus();
+              viewRef.current?.focus();
             }}
             aria-label="Close find"
             className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-[4px] hover:bg-[var(--bg-muted)]"
@@ -679,84 +708,12 @@ export function CodeEditorPane({
         </div>
       )}
 
-      {/* Syntax-Highlighted Monospace Editor + Diagnostic Line Gutter */}
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <div
-          ref={gutterRef}
-          aria-hidden="true"
-          className="select-none overflow-hidden border-r pt-[12px] pb-[48px] text-right font-mono text-[11px] leading-[20px] tabular-nums"
-          style={{
-            minWidth: '3.1rem',
-            backgroundColor: 'var(--bg-canvas)',
-            borderColor: 'var(--border-hairline)',
-            color: 'var(--text-secondary)',
-          }}
-        >
-          {Array.from({ length: lineCount }, (_, idx) => {
-            const ln = idx + 1;
-            const issue = activeLineIssues.get(ln);
-            const isHighlighted = highlightedLine === ln;
-            const isCursor = cursorPos.line === ln;
-            return (
-              <div
-                key={ln}
-                title={issue?.message}
-                className="px-2 transition-colors"
-                style={{
-                  backgroundColor: isHighlighted
-                    ? 'rgba(201, 74, 56, 0.24)'
-                    : issue?.severity === 'error'
-                    ? 'rgba(220, 38, 38, 0.14)'
-                    : issue?.severity === 'warning'
-                    ? 'rgba(217, 119, 6, 0.12)'
-                    : 'transparent',
-                  color:
-                    issue?.severity === 'error'
-                      ? 'var(--status-error)'
-                      : issue?.severity === 'warning'
-                      ? 'var(--tint-amber-fg)'
-                      : isCursor
-                      ? 'var(--text-primary)'
-                      : 'var(--text-secondary)',
-                  fontWeight: issue || isCursor ? 600 : 400,
-                }}
-              >
-                {ln}
-              </div>
-            );
-          })}
-        </div>
-
-        <div
-          className="relative min-h-0 flex-1 overflow-hidden"
-          style={{ backgroundColor: 'var(--bg-surface)' }}
-        >
-          <pre
-            ref={preRef}
-            aria-hidden="true"
-            className="studio-code-layer studio-code-pre pointer-events-none absolute inset-0"
-            style={{ color: 'var(--text-primary)' }}
-            dangerouslySetInnerHTML={{ __html: `${highlightedHtml || ''}\n` }}
-          />
-          <textarea
-            ref={textareaRef}
-            value={currentCode}
-            onChange={(e) => {
-              onChangeActiveCode(e.target.value);
-              updateCursorCoords(e.target);
-            }}
-            onKeyDown={handleEditorKeyDown}
-            onKeyUp={(e) => updateCursorCoords(e.currentTarget)}
-            onClick={(e) => updateCursorCoords(e.currentTarget)}
-            onScroll={handleScrollSync}
-            spellCheck={false}
-            autoCapitalize="off"
-            autoCorrect="off"
-            wrap="off"
-            placeholder={FILE_TABS.find((t) => t.key === activeFile)?.placeholder}
-            className="studio-code-layer studio-code-input relative z-10 h-full w-full resize-none overflow-auto bg-transparent outline-none"
-          />
-        </div>
+      {/* Native CodeMirror 6 Surface (Zero Overlay Drift) */}
+      <div
+        className="relative flex min-h-0 flex-1 overflow-hidden"
+        style={{ backgroundColor: 'var(--bg-surface)' }}
+      >
+        <div ref={editorHostRef} className="h-full w-full min-h-0 min-w-0 overflow-hidden" />
 
         {dragOver && (
           <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black/55 text-xs font-semibold text-white backdrop-blur-xs">

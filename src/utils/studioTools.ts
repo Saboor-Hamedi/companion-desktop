@@ -120,11 +120,23 @@ function findTrimmedLineBlock(
   return null;
 }
 
+/** Strips accidental leading line numbers (`233: ` or `233 | `) if an LLM copied numbered lines into <search>. */
+function stripAccidentalLineNumbers(text: string): string {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const nonEmpty = lines.filter((l) => l.trim().length > 0);
+  if (nonEmpty.length === 0) return text;
+  const lineNumRe = /^\s*\d{1,5}\s*[:|]\s?/;
+  if (!nonEmpty.every((l) => lineNumRe.test(l))) return text;
+  return lines.map((l) => l.replace(lineNumRe, '')).join('\n');
+}
+
 /**
  * Performs a surgical replacement inside `source`.
  * 1) Exact match
  * 2) CRLF-normalized match
- * 3) Indentation-tolerant line-trimmed block match (handles 2-space vs 4-space drift)
+ * 3) Line-number-prefix stripped match
+ * 4) Indentation-tolerant line-trimmed block match (handles 2-space vs 4-space drift)
+ * 5) Unique internal-whitespace-collapsed block match
  */
 function applySurgicalUpdate(
   source: string,
@@ -136,16 +148,17 @@ function applySurgicalUpdate(
     return { next: source.replace(target, replacement), matched: true };
   }
   const normSource = source.replace(/\r\n/g, '\n');
-  const normTarget = target.replace(/\r\n/g, '\n');
+  const normTarget = stripAccidentalLineNumbers(target.replace(/\r\n/g, '\n'));
+  const normReplacement = stripAccidentalLineNumbers(replacement.replace(/\r\n/g, '\n'));
   if (normSource.includes(normTarget)) {
-    return { next: normSource.replace(normTarget, replacement), matched: true };
+    return { next: normSource.replace(normTarget, normReplacement), matched: true };
   }
   const sourceLines = normSource.split('\n');
   const targetLines = normTarget.split('\n');
   const block = findTrimmedLineBlock(sourceLines, targetLines);
   if (block) {
     const [start, end] = block;
-    const replacementLines = replacement.replace(/\r\n/g, '\n').split('\n');
+    const replacementLines = normReplacement.split('\n');
     const nextLines = [...sourceLines.slice(0, start), ...replacementLines, ...sourceLines.slice(end)];
     return { next: nextLines.join('\n'), matched: true };
   }
@@ -169,7 +182,7 @@ function applySurgicalUpdate(
       }
     }
     if (matchCount === 1 && matchStart !== -1) {
-      const replacementLines = replacement.replace(/\r\n/g, '\n').split('\n');
+      const replacementLines = normReplacement.split('\n');
       const nextLines = [
         ...sourceLines.slice(0, matchStart),
         ...replacementLines,

@@ -38,8 +38,8 @@ import {
 
 export const MAX_HISTORY_TURNS = 6;
 export const MAX_HISTORY_TURN_CHARS = 550;
-export const MAX_EDIT_FILE_CONTEXT_CHARS = 28000;
-export const MAX_DEBUG_FILE_CONTEXT_CHARS = 40000;
+export const MAX_EDIT_FILE_CONTEXT_CHARS = 64000;
+export const MAX_DEBUG_FILE_CONTEXT_CHARS = 72000;
 export const MAX_POST_CONTEXT_CHARS = 12000;
 export const MAX_POST_EXCERPT_CHARS = 800;
 
@@ -71,6 +71,7 @@ export interface CodeAgentResult {
   title?: string;
   changed: boolean;
   toolLog: StudioToolExecutionLog[];
+  changes?: AgentChangeDiff[];
   usage?: CodeAgentUsage;
 }
 
@@ -78,6 +79,8 @@ export interface AgentChangeDiff {
   id: string;
   label: string;
   file?: StudioToolFile | 'title' | 'body';
+  startLine?: number;
+  endLine?: number;
   added: number;
   removed: number;
   lines: string[]; // prefixed with '+ ', '- ', or '  '
@@ -140,6 +143,8 @@ export function buildCompactDiff(
     id: `${file || 'change'}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     label,
     file,
+    startLine: start + 1,
+    endLine: Math.max(start + 1, aEnd),
     added: addedLines.length,
     removed: removedLines.length,
     lines: preview,
@@ -350,10 +355,9 @@ export function buildSystemPrompt(kind: TaskKind, hasAnyErrors: boolean): string
       ? [
           'SURGICAL EDITING RULE (CRITICAL):',
           '- If the user is ONLY asking a question or brainstorming (no code change requested), reply in plain Markdown without XML tags.',
-          '- When making code changes to an existing project, NEVER rewrite unchanged files from scratch.',
-          '- ALWAYS use targeted `<edit file="html|css|js"><search>exact verbatim lines copied from current file</search><replace>updated lines</replace></edit>` blocks.',
-          '- Copy `<search>` verbatim with exact indentation and NO line numbers.',
-          '- Use `<file name="html|css|js">...</file>` ONLY when a target file is empty or the user explicitly asks to replace that whole file.',
+          '- When making code changes to an existing project, you MUST emit actual `<edit file="html|css|js"><search>...</search><replace>...</replace></edit>` blocks (or `<file name="html|css|js">...</file>` if replacing most of a file). NEVER say you edited a file in `<summary>` without emitting `<edit>` or `<file>` tags!',
+          '- Copy `<search>` verbatim with exact indentation and NO line numbers from `[CURRENT FILES]` below.',
+          '- Keep unchanged files untouched.',
           hasAnyErrors
             ? '- Note: there are existing errors listed in context. Only fix them if they relate to the user’s request (or briefly mention them in `<summary>`).'
             : '',
@@ -362,7 +366,7 @@ export function buildSystemPrompt(kind: TaskKind, hasAnyErrors: boolean): string
           '<plan>1 friendly sentence speaking directly to the user about the exact change you are about to make.</plan>',
           '<edit file="html|css|js"><search>exact verbatim lines copied from current file (no line numbers)</search><replace>updated lines</replace></edit>',
           'Optional: <clear file="html|css|js"/> ONLY if explicitly requested.',
-          '<summary>Conversational Markdown (2-4 sentences): explain clearly WHAT you changed and why, and offer 1 smart follow-up suggestion.</summary>',
+          '<summary>Conversational Markdown (2-4 sentences): explain clearly WHAT lines/behavior you changed and why, and offer 1 smart follow-up suggestion.</summary>',
         ].filter(Boolean)
       : [
           'OUTPUT FORMAT (if the user is only asking a question, reply in plain Markdown; otherwise use strict XML tags, zero markdown fences around tags):',
@@ -386,7 +390,7 @@ export function buildSystemPrompt(kind: TaskKind, hasAnyErrors: boolean): string
   ].join('\n');
 }
 
-/** Budgets workspace files smartly across HTML, CSS, and JS. */
+/** Budgets workspace files smartly across HTML, CSS, and JS without blinding the agent on cross-file edits. */
 export function buildSmartFileContext(
   baseFiles: StudioProjectFiles,
   prompt: string,
@@ -397,17 +401,19 @@ export function buildSmartFileContext(
   const wantsCss = isFullRead || MENTIONS_CSS_RE.test(prompt);
   const wantsHtml = isFullRead || MENTIONS_HTML_RE.test(prompt);
   const wantsJs = isFullRead || MENTIONS_JS_RE.test(prompt);
-  const anyExplicit = !isFullRead && (wantsCss || wantsHtml || wantsJs);
 
-  const include: Record<StudioToolFile, boolean> = {
-    html: !anyExplicit || wantsHtml || wantsJs || activeFile === 'html',
-    css: !anyExplicit || wantsCss || activeFile === 'css',
-    js: !anyExplicit || wantsJs || activeFile === 'js',
+  const priority: Record<StudioToolFile, boolean> = {
+    html: wantsHtml || activeFile === 'html',
+    css: wantsCss || activeFile === 'css',
+    js: wantsJs || activeFile === 'js',
   };
 
+  // Prioritize the most relevant / active file first, while ALWAYS including all 3
+  // files whenever they fit inside the generous 64K budget so the agent never misses
+  // verbatim <search> lines in another tab.
   const order: StudioToolFile[] = (['js', 'html', 'css'] as StudioToolFile[]).sort((a, b) => {
-    const scoreA = (include[a] ? 2 : 0) + (activeFile === a ? 1 : 0);
-    const scoreB = (include[b] ? 2 : 0) + (activeFile === b ? 1 : 0);
+    const scoreA = (priority[a] ? 2 : 0) + (activeFile === a ? 1 : 0);
+    const scoreB = (priority[b] ? 2 : 0) + (activeFile === b ? 1 : 0);
     return scoreB - scoreA;
   });
 
@@ -416,17 +422,13 @@ export function buildSmartFileContext(
   for (const file of order) {
     const raw = baseFiles[file].trim();
     if (!raw) continue;
-    if (!include[file] && raw.length > 3500) {
-      blocks.push(`--- ${FILE_LABEL[file]} (omitted — ${raw.split('\n').length} lines; untouched) ---`);
-      continue;
-    }
     if (remaining <= 400) {
       blocks.push(`--- ${FILE_LABEL[file]} (omitted to fit context budget) ---`);
       continue;
     }
     const slice = raw.length <= remaining ? raw : `${raw.slice(0, remaining)}\n/* …truncated… */`;
     remaining -= slice.length;
-    blocks.push(`--- ${FILE_LABEL[file]} ---\n${slice}`);
+    blocks.push(`--- ${FILE_LABEL[file]} (${raw.split('\n').length} lines) ---\n${slice}`);
   }
   return blocks.join('\n\n');
 }

@@ -671,6 +671,8 @@ export const api = {
         id: string;
         label: string;
         file?: 'html' | 'css' | 'js' | 'title' | 'body';
+        startLine?: number;
+        endLine?: number;
         added: number;
         removed: number;
         lines: string[];
@@ -687,6 +689,16 @@ export const api = {
         title?: string;
         changed: boolean;
         toolLog: Array<{ tool: string; file: string; ok: boolean; detail: string }>;
+        changes?: Array<{
+          id: string;
+          label: string;
+          file?: 'html' | 'css' | 'js' | 'title' | 'body';
+          startLine?: number;
+          endLine?: number;
+          added: number;
+          removed: number;
+          lines: string[];
+        }>;
         usage?: { inputTokens: number; outputTokens: number; totalTokens: number };
       };
     }) => void,
@@ -699,6 +711,16 @@ export const api = {
     title?: string;
     changed: boolean;
     toolLog: Array<{ tool: string; file: string; ok: boolean; detail: string }>;
+    changes?: Array<{
+      id: string;
+      label: string;
+      file?: 'html' | 'css' | 'js' | 'title' | 'body';
+      startLine?: number;
+      endLine?: number;
+      added: number;
+      removed: number;
+      lines: string[];
+    }>;
     usage?: { inputTokens: number; outputTokens: number; totalTokens: number };
   }> {
     const base = resolveApiBaseUrl();
@@ -738,6 +760,17 @@ export const api = {
           title?: string;
           changed: boolean;
           toolLog: Array<{ tool: string; file: string; ok: boolean; detail: string }>;
+          changes?: Array<{
+            id: string;
+            label: string;
+            file?: 'html' | 'css' | 'js' | 'title' | 'body';
+            startLine?: number;
+            endLine?: number;
+            added: number;
+            removed: number;
+            lines: string[];
+          }>;
+          usage?: { inputTokens: number; outputTokens: number; totalTokens: number };
         }
       | undefined;
 

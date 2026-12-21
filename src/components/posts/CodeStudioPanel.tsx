@@ -32,7 +32,11 @@ import {
   CODE_QUICK_COMMANDS,
 } from './studio/agentComposerPresets.ts';
 import { useAgentPersistence } from './studio/useAgentPersistence.ts';
-import { CodeEditorPane, type EditorJumpTarget } from './studio/CodeEditorPane.tsx';
+import {
+  CodeEditorPane,
+  type AgentChangedRange,
+  type EditorJumpTarget,
+} from './studio/CodeEditorPane.tsx';
 import { LivePreviewPane, type EngineTelemetryState } from './studio/LivePreviewPane.tsx';
 import {
   StudioTerminalPane,
@@ -101,6 +105,9 @@ export function CodeStudioPanel({
 
   const [activeFile, setActiveFile] = useState<StudioFileKey>('html');
   const [jumpTarget, setJumpTarget] = useState<EditorJumpTarget | null>(null);
+  const [agentChangedLines, setAgentChangedLines] = useState<
+    Partial<Record<StudioFileKey, AgentChangedRange>>
+  >({});
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string>('');
   const [runNonce, setRunNonce] = useState(0);
   const [dirtySinceRun, setDirtySinceRun] = useState(false);
@@ -394,6 +401,19 @@ export function CodeStudioPanel({
             } else if (ev.type === 'change_diff' && ev.change) {
               liveChanges.push(ev.change);
               updateAssistantMsg({ changes: [...liveChanges] });
+              if (
+                ev.change.file === 'html' ||
+                ev.change.file === 'css' ||
+                ev.change.file === 'js'
+              ) {
+                const targetFile = ev.change.file;
+                const start = ev.change.startLine || 1;
+                const end = ev.change.endLine || start;
+                setAgentChangedLines((prev) => ({
+                  ...prev,
+                  [targetFile]: { start, end, seq: jumpSeqRef.current++ },
+                }));
+              }
             } else if (ev.type === 'tool_done' && ev.detail) {
               liveTools.push(ev.detail);
               updateAssistantMsg({ tools: [...liveTools] });
@@ -414,12 +434,35 @@ export function CodeStudioPanel({
           finalFiles.css !== previousFiles.css ||
           finalFiles.js !== previousFiles.js;
 
+        const finalChanges =
+          liveChanges.length > 0
+            ? [...liveChanges]
+            : Array.isArray(result.changes) && result.changes.length > 0
+            ? result.changes
+            : [];
+
         if (changed) {
           pushUndoSnapshot(previousFiles);
           saveCheckpoint(result.title || promptText, finalFiles);
           onChangeFiles(finalFiles);
           setAiStepLabel('Compiling preview…');
           if (result.title && onSuggestTitle) onSuggestTitle(result.title);
+
+          // Automatically jump & highlight the first edited code line so the user sees it immediately
+          const firstCodeDiff = finalChanges.find(
+            (c) => c.file === 'html' || c.file === 'css' || c.file === 'js'
+          );
+          if (firstCodeDiff && (firstCodeDiff.file === 'html' || firstCodeDiff.file === 'css' || firstCodeDiff.file === 'js')) {
+            const fileKey = firstCodeDiff.file;
+            const start = firstCodeDiff.startLine || 1;
+            const end = firstCodeDiff.endLine || start;
+            setActiveFile(fileKey);
+            setAgentChangedLines((prev) => ({
+              ...prev,
+              [fileKey]: { start, end, seq: jumpSeqRef.current++ },
+            }));
+            setJumpTarget({ file: fileKey, line: start, seq: jumpSeqRef.current++ });
+          }
 
           // Arm bounded runtime auto-heal watch for newly built/patched code
           const attempt = opts?.autoHealAttempt ?? 0;
@@ -440,10 +483,21 @@ export function CodeStudioPanel({
             : Array.isArray(result.toolLog)
             ? result.toolLog.map((t) => t.detail)
             : [];
+        const hadFailedEdit =
+          !changed &&
+          Array.isArray(result.toolLog) &&
+          result.toolLog.some((t) => !t.ok);
         updateAssistantMsg({
           text: result.summary || streamedText || (changed ? 'Updated your Code Studio files.' : ''),
           tools: finalTools,
-          badge: changed ? (opts?.mode === 'debug' ? 'Fixed' : 'Verified') : 'Replied',
+          changes: finalChanges.length > 0 ? finalChanges : undefined,
+          badge: changed
+            ? opts?.mode === 'debug'
+              ? 'Fixed'
+              : 'Updated'
+            : hadFailedEdit
+            ? 'No changes'
+            : 'Replied',
           usage: result.usage,
           canRevert: changed,
         });
@@ -840,6 +894,7 @@ export function CodeStudioPanel({
                 diagnostics={diagnostics}
                 runtimeErrorLines={runtimeErrorLines}
                 jumpTarget={jumpTarget}
+                agentChangedLines={agentChangedLines}
                 canUndo={undoStack.length > 0}
                 canRedo={redoStack.length > 0}
                 onUndo={handleUndo}
@@ -847,6 +902,12 @@ export function CodeStudioPanel({
                 onSelectFile={setActiveFile}
                 onChangeActiveCode={(value) => {
                   autoHealStateRef.current.armed = false;
+                  setAgentChangedLines((prev) => {
+                    if (!prev[activeFile]) return prev;
+                    const copy = { ...prev };
+                    delete copy[activeFile];
+                    return copy;
+                  });
                   onChangeFiles({ ...files, [activeFile]: value });
                   if (previewBlobUrl) setDirtySinceRun(true);
                 }}
@@ -1055,6 +1116,7 @@ export function CodeStudioPanel({
             onSend={(override) => void handleAiSend(override)}
             onStop={handleStopAi}
             onClear={clearThread}
+            onJumpToFileLine={handleJumpToLocation}
             onRevert={handleUndo}
             onCollapse={() => setAgentOpen(false)}
           />
