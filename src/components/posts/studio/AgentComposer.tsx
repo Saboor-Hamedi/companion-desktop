@@ -316,20 +316,20 @@ export function AgentComposer({
 
       {/* Single-Elevation Unified Composer Surface */}
       <div
-        className="overflow-hidden rounded-[10px] border transition-all"
+        className="overflow-hidden rounded-[8px] border transition-colors"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: dragOverLink
             ? 'var(--accent-brand)'
             : focused
-            ? 'color-mix(in srgb, var(--accent-brand) 45%, var(--border-strong))'
+            ? 'color-mix(in srgb, var(--accent-brand) 42%, var(--border-strong))'
             : 'var(--border-hairline)',
           boxShadow: focused
-            ? '0 0 0 3px color-mix(in srgb, var(--accent-brand) 10%, transparent)'
-            : '0 1px 2px rgba(15, 23, 42, 0.04)',
+            ? '0 0 0 2px color-mix(in srgb, var(--accent-brand) 10%, transparent)'
+            : 'none',
         }}
       >
-        {/* Optional Integrated Contextual Strip (Errors / Drop Link Cue) */}
+        {/* Optional Integrated Contextual Strip (Errors / Selection / Drop Link Cue) */}
         {dragOverLink ? (
           <div
             className="flex items-center gap-1.5 border-b px-2.5 py-1.5 text-[11px] font-medium"
@@ -354,7 +354,7 @@ export function AgentComposer({
         )}
 
         {/* Prompt Input Area */}
-        <div className="relative px-2.5 pt-2 pb-1">
+        <div className="relative px-3 pt-2.5 pb-1.5">
           <textarea
             ref={textareaRef}
             rows={1}
@@ -368,10 +368,10 @@ export function AgentComposer({
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
             aria-label={placeholder}
-            className="block w-full resize-none border-0 bg-transparent pr-5 text-[12.5px] leading-[19px] outline-none placeholder:text-[var(--text-tertiary)]"
+            className="block w-full resize-none border-0 bg-transparent pr-5 text-[12.5px] leading-[1.55] outline-none placeholder:text-[var(--text-tertiary)]"
             style={{
               color: 'var(--text-primary)',
-              minHeight: '44px',
+              minHeight: '42px',
               maxHeight: '168px',
             }}
           />
@@ -386,7 +386,7 @@ export function AgentComposer({
               }}
               title="Clear prompt"
               aria-label="Clear prompt"
-              className="absolute top-2 right-2 inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--bg-muted)]"
+              className="absolute top-2 right-2 inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
               style={{ color: 'var(--text-tertiary)' }}
             >
               <X className="h-3 w-3" />
@@ -394,13 +394,8 @@ export function AgentComposer({
           )}
         </div>
 
-        {/* Integrated Bottom Utility Bar: Custom Model Dropdown + Context Select + Send/Stop */}
-        <div
-          className="flex items-center justify-between gap-1.5 border-t px-1.5 py-1.5"
-          style={{
-            borderColor: 'color-mix(in srgb, var(--border-hairline) 75%, transparent)',
-          }}
-        >
+        {/* Clean Bottom Utility Bar */}
+        <div className="flex items-center justify-between gap-1.5 px-2 pb-2">
           <div className="flex min-w-0 flex-1 items-center gap-0.5">
             <BentoSelect<DeepSeekModelId>
               value={activeModel}
@@ -412,30 +407,23 @@ export function AgentComposer({
               variant="ghost"
               menuMinWidth={296}
               disabled={generating}
-              leadingIcon={<Cpu className="h-3 w-3" style={{ color: 'var(--accent-brand)' }} />}
-              className="max-w-[154px]"
+              leadingIcon={<Cpu className="h-3 w-3" style={{ color: 'var(--text-tertiary)' }} />}
+              className="max-w-[148px]"
             />
 
             {secondarySelect && (
-              <>
-                <span
-                  aria-hidden="true"
-                  className="mx-0.5 h-3 w-px shrink-0"
-                  style={{ backgroundColor: 'var(--border-hairline)' }}
-                />
-                <BentoSelect<string>
-                  value={secondarySelect.value}
-                  options={secondarySelect.options}
-                  onChange={secondarySelect.onChange}
-                  ariaLabel={secondarySelect.ariaLabel}
-                  size="xs"
-                  shape="studio"
-                  variant="ghost"
-                  menuMinWidth={secondarySelect.menuMinWidth ?? 180}
-                  disabled={generating}
-                  className="max-w-[104px]"
-                />
-              </>
+              <BentoSelect<string>
+                value={secondarySelect.value}
+                options={secondarySelect.options}
+                onChange={secondarySelect.onChange}
+                ariaLabel={secondarySelect.ariaLabel}
+                size="xs"
+                shape="studio"
+                variant="ghost"
+                menuMinWidth={secondarySelect.menuMinWidth ?? 180}
+                disabled={generating}
+                className="max-w-[100px]"
+              />
             )}
 
             {quickCommands.length > 0 && (
@@ -446,10 +434,10 @@ export function AgentComposer({
                 title="Quick actions (/)"
                 aria-label="Quick actions"
                 aria-expanded={isSlashVisible}
-                className="inline-flex h-6.5 w-6.5 shrink-0 cursor-pointer items-center justify-center rounded-[6px] transition-colors hover:bg-[var(--bg-muted)] disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--bg-muted)] disabled:cursor-not-allowed disabled:opacity-40"
                 style={{
                   backgroundColor: isSlashVisible ? 'var(--bg-muted)' : 'transparent',
-                  color: isSlashVisible ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  color: isSlashVisible ? 'var(--text-primary)' : 'var(--text-tertiary)',
                 }}
               >
                 <Slash className="h-3 w-3" />
@@ -458,22 +446,13 @@ export function AgentComposer({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            {prompt.length >= 140 && (
-              <span
-                className="hidden font-mono text-[10px] tabular-nums sm:inline"
-                style={{ color: 'var(--text-tertiary)' }}
-              >
-                {prompt.length}
-              </span>
-            )}
-
             {generating && onStop ? (
               <button
                 type="button"
                 onClick={onStop}
                 aria-label="Stop generation"
                 title="Stop generating"
-                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-[7px] px-2 text-[11px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-[6px] px-2 text-[11px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
                 style={{
                   backgroundColor: 'var(--status-error)',
                   color: '#ffffff',
@@ -493,7 +472,7 @@ export function AgentComposer({
                 }}
                 aria-label="Send to agent"
                 title="Send (Enter · Shift+Enter for newline)"
-                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] transition-all hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
                 style={{
                   backgroundColor: 'var(--accent-ink)',
                   color: 'var(--text-inverse)',

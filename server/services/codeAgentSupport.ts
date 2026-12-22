@@ -104,7 +104,7 @@ export type CodeAgentStreamEvent =
   | { type: 'done'; result: CodeAgentResult }
   | { type: 'error'; message: string };
 
-/** Computes a fast, compact line diff preview (`+N`, `-M`, and up to 24 diff lines). */
+/** Computes a fast, accurate line diff (`+N`, `-M`, and compact hunks) using bounded LCS. */
 export function buildCompactDiff(
   label: string,
   before: string,
@@ -125,16 +125,108 @@ export function buildCompactDiff(
     aEnd--;
   }
 
-  const removedLines = bLines.slice(start, bEnd);
-  const addedLines = aLines.slice(start, aEnd);
+  const bMid = bLines.slice(start, bEnd);
+  const aMid = aLines.slice(start, aEnd);
+
+  // Use exact line-level LCS when the changed span is moderate (keeps runtime < 2ms)
+  if (bMid.length > 0 && aMid.length > 0 && bMid.length * aMid.length <= 160_000) {
+    const m = bMid.length;
+    const n = aMid.length;
+    const dp = new Int32Array((m + 1) * (n + 1));
+    const cols = n + 1;
+    for (let i = m - 1; i >= 0; i--) {
+      const rowOff = i * cols;
+      const nextRowOff = (i + 1) * cols;
+      for (let j = n - 1; j >= 0; j--) {
+        if (bMid[i] === aMid[j]) {
+          dp[rowOff + j] = dp[nextRowOff + j + 1] + 1;
+        } else {
+          const down = dp[nextRowOff + j];
+          const right = dp[rowOff + j + 1];
+          dp[rowOff + j] = down >= right ? down : right;
+        }
+      }
+    }
+
+    type Op = { kind: 'eq' | 'del' | 'add'; line: string };
+    const ops: Op[] = [];
+    let i = 0;
+    let j = 0;
+    let added = 0;
+    let removed = 0;
+    while (i < m && j < n) {
+      if (bMid[i] === aMid[j]) {
+        ops.push({ kind: 'eq', line: bMid[i] });
+        i++;
+        j++;
+      } else if (dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)]) {
+        ops.push({ kind: 'del', line: bMid[i] });
+        removed++;
+        i++;
+      } else {
+        ops.push({ kind: 'add', line: aMid[j] });
+        added++;
+        j++;
+      }
+    }
+    while (i < m) {
+      ops.push({ kind: 'del', line: bMid[i++] });
+      removed++;
+    }
+    while (j < n) {
+      ops.push({ kind: 'add', line: aMid[j++] });
+      added++;
+    }
+
+    const preview: string[] = [];
+    const MAX_PREVIEW_LINES = 24;
+    if (start > 0 && bLines[start - 1] !== undefined) {
+      preview.push(`  ${bLines[start - 1]}`);
+    }
+    let eqRun = 0;
+    for (let k = 0; k < ops.length && preview.length < MAX_PREVIEW_LINES; k++) {
+      const op = ops[k];
+      if (op.kind === 'eq') {
+        eqRun++;
+        const nextIsChange = k + 1 < ops.length && ops[k + 1].kind !== 'eq';
+        if (eqRun === 1) {
+          preview.push(`  ${op.line}`);
+        } else if (nextIsChange) {
+          if (eqRun > 2) preview.push('  …');
+          if (preview.length < MAX_PREVIEW_LINES) preview.push(`  ${op.line}`);
+        }
+      } else {
+        eqRun = 0;
+        preview.push(`${op.kind === 'add' ? '+ ' : '- '}${op.line}`);
+      }
+    }
+    if (bEnd < bLines.length && bLines[bEnd] !== undefined && preview.length < MAX_PREVIEW_LINES) {
+      preview.push(`  ${bLines[bEnd]}`);
+    }
+    if (added + removed > MAX_PREVIEW_LINES) {
+      preview.push(`  … (${added} added, ${removed} removed total)`);
+    }
+
+    return {
+      id: `${file || 'change'}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      label,
+      file,
+      startLine: start + 1,
+      endLine: Math.max(start + 1, aEnd),
+      added,
+      removed,
+      lines: preview,
+    };
+  }
+
   const preview: string[] = [];
   if (start > 0 && bLines[start - 1] !== undefined) {
     preview.push(`  ${bLines[start - 1]}`);
   }
-  for (const line of removedLines.slice(0, 10)) preview.push(`- ${line}`);
-  if (removedLines.length > 10) preview.push(`- … (${removedLines.length - 10} more removed lines)`);
-  for (const line of addedLines.slice(0, 12)) preview.push(`+ ${line}`);
-  if (addedLines.length > 12) preview.push(`+ … (${addedLines.length - 12} more added lines)`);
+  for (const line of bMid.slice(0, 10)) preview.push(`- ${line}`);
+  if (bMid.length > 10) preview.push(`- … (${bMid.length - 10} more removed lines)`);
+  for (const line of aMid.slice(0, 12)) preview.push(`+ ${line}`);
+  if (aMid.length > 12) preview.push(`+ … (${aMid.length - 12} more added lines)`);
   if (bEnd < bLines.length && bLines[bEnd] !== undefined) {
     preview.push(`  ${bLines[bEnd]}`);
   }
@@ -145,8 +237,8 @@ export function buildCompactDiff(
     file,
     startLine: start + 1,
     endLine: Math.max(start + 1, aEnd),
-    added: addedLines.length,
-    removed: removedLines.length,
+    added: aMid.length,
+    removed: bMid.length,
     lines: preview,
   };
 }

@@ -1,12 +1,12 @@
 /**
  * @file src/components/posts/studio/AgentRailPane.tsx
  * Single shared right-hand AI Agent rail used by BOTH the Write tab and Code
- * Studio. Displays Antigravity-style `Agent` prefix badges, live context strip,
- * collapsible reasoning, structured tool-action badges, copy/clear controls,
- * smart auto-scroll, 1-click revert, and an auto-growing composer.
+ * Studio. Designed with calm editorial restraint: zero nested card bloat,
+ * unboxed context metadata, borderless collapsible thinking & action traces,
+ * memoized message rows for 60fps streaming, smart auto-scroll, and 1-click undo.
  * Modularization rule: keep every source file strictly <= 700 lines.
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -82,53 +82,51 @@ export interface AgentRailPaneProps {
   onCollapse: () => void;
 }
 
-/** Splits a tool log entry like `"write index.html (42 lines)"` into a clean badge + detail. */
-function parseToolBadge(entry: string): {
-  verb: string;
-  detail: string;
+function classifyToolEntry(entry: string): {
+  label: string;
   isError: boolean;
   isPending: boolean;
 } {
   const trimmed = entry.trim();
   const isPending = /…$|\.\.\.$/.test(trimmed);
   const isError = /\b(error|failed|not found|warning|skipped)\b/i.test(trimmed);
-  const match = trimmed.match(/^([a-zA-Z]+)\s+(.+)$/);
-  if (match) {
-    return { verb: match[1].toLowerCase(), detail: match[2], isError, isPending };
-  }
-  return { verb: 'step', detail: trimmed, isError, isPending };
+  return { label: trimmed, isError, isPending };
 }
 
-/** Collapsible thought/reasoning block matching Antigravity's quiet IDE style. */
-function ThoughtDisclosure({ reasoning, active }: { reasoning: string; active: boolean }) {
+/** Quiet, borderless collapsible reasoning disclosure. */
+const ThoughtDisclosure = memo(function ThoughtDisclosure({
+  reasoning,
+  active,
+}: {
+  reasoning: string;
+  active: boolean;
+}) {
   const [open, setOpen] = useState(active);
   useEffect(() => {
     if (!active) setOpen(false);
   }, [active]);
 
   return (
-    <div
-      className="overflow-hidden rounded-[6px] border"
-      style={{
-        backgroundColor: 'var(--bg-surface)',
-        borderColor: 'var(--border-hairline)',
-      }}
-    >
+    <div>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full cursor-pointer items-center gap-1.5 px-2 py-1 text-left text-[10.5px] font-medium transition-colors hover:bg-[var(--bg-muted)]"
-        style={{ color: 'var(--text-secondary)' }}
+        className="inline-flex cursor-pointer items-center gap-1 py-0.5 text-[11px] font-medium transition-colors hover:text-[var(--text-primary)]"
+        style={{ color: 'var(--text-tertiary)' }}
       >
-        {open ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0" />}
+        {open ? (
+          <ChevronDown className="h-3 w-3 shrink-0" />
+        ) : (
+          <ChevronRight className="h-3 w-3 shrink-0" />
+        )}
         <span>{active ? 'Thinking…' : 'Thought process'}</span>
       </button>
       {open && (
         <div
-          className="max-h-36 overflow-y-auto border-t px-2.5 py-1.5 font-mono text-[10px] leading-relaxed whitespace-pre-wrap"
+          className="mt-1 max-h-36 overflow-y-auto rounded-[6px] px-2.5 py-2 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap"
           style={{
-            borderColor: 'var(--border-hairline)',
-            color: 'var(--text-tertiary)',
+            backgroundColor: 'var(--bg-muted)',
+            color: 'var(--text-secondary)',
           }}
         >
           {reasoning}
@@ -136,7 +134,245 @@ function ThoughtDisclosure({ reasoning, active }: { reasoning: string; active: b
       )}
     </div>
   );
+});
+
+/** Quiet, compact action trace (collapses automatically on older turns to keep thread airy). */
+const ActivityTrace = memo(function ActivityTrace({
+  tools,
+  active,
+  isLatest,
+}: {
+  tools: string[];
+  active: boolean;
+  isLatest: boolean;
+}) {
+  const shouldDefaultCollapse = !active && !isLatest && tools.length > 2;
+  const [expanded, setExpanded] = useState(!shouldDefaultCollapse);
+
+  useEffect(() => {
+    if (active) setExpanded(true);
+  }, [active]);
+
+  const errorCount = useMemo(
+    () => tools.filter((t) => classifyToolEntry(t).isError).length,
+    [tools]
+  );
+
+  if (!expanded) {
+    return (
+      <button
+        type="button"
+        onClick={() => setExpanded(true)}
+        className="inline-flex cursor-pointer items-center gap-1 py-0.5 font-mono text-[10.5px] transition-colors hover:text-[var(--text-primary)]"
+        style={{ color: errorCount > 0 ? 'var(--status-error)' : 'var(--text-tertiary)' }}
+      >
+        <ChevronRight className="h-3 w-3 shrink-0" />
+        <span>
+          {tools.length} action{tools.length > 1 ? 's' : ''}
+          {errorCount > 0 ? ` · ${errorCount} issue${errorCount > 1 ? 's' : ''}` : ''}
+        </span>
+      </button>
+    );
+  }
+
+  return (
+    <div className="space-y-0.5 py-0.5 font-mono text-[10.5px]">
+      {tools.length > 2 && !active && (
+        <button
+          type="button"
+          onClick={() => setExpanded(false)}
+          className="inline-flex cursor-pointer items-center gap-1 pb-0.5 text-[10px] transition-colors hover:text-[var(--text-primary)]"
+          style={{ color: 'var(--text-tertiary)' }}
+        >
+          <ChevronDown className="h-3 w-3 shrink-0" />
+          <span>{tools.length} actions</span>
+        </button>
+      )}
+      {tools.map((toolItem, idx) => {
+        const { label, isError, isPending } = classifyToolEntry(toolItem);
+        return (
+          <div
+            key={idx}
+            className="flex items-center gap-1.5 leading-[1.45]"
+            style={{
+              color: isError
+                ? 'var(--status-error)'
+                : isPending
+                ? 'var(--text-primary)'
+                : 'var(--text-secondary)',
+            }}
+          >
+            {isPending ? (
+              <Loader2
+                className="h-3 w-3 shrink-0 animate-spin"
+                style={{ color: 'var(--accent-brand)' }}
+              />
+            ) : isError ? (
+              <AlertCircle className="h-3 w-3 shrink-0" style={{ color: 'var(--status-error)' }} />
+            ) : (
+              <Check className="h-3 w-3 shrink-0" style={{ color: 'var(--status-success)' }} />
+            )}
+            <span className="truncate">{label}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
+interface MessageRowProps {
+  msg: AgentRailMessage;
+  isLatest: boolean;
+  isStreamingThis: boolean;
+  stepLabel: string;
+  copied: boolean;
+  onCopy: (id: string, text: string) => void;
+  onRevert: () => void;
+  onJumpToFileLine?: (file: 'html' | 'css' | 'js', line: number) => void;
 }
+
+/** Memoized thread row so completed messages never re-render during 60fps token streaming. */
+const AgentMessageRow = memo(function AgentMessageRow({
+  msg,
+  isLatest,
+  isStreamingThis,
+  stepLabel,
+  copied,
+  onCopy,
+  onRevert,
+  onJumpToFileLine,
+}: MessageRowProps) {
+  if (msg.role === 'user') {
+    return (
+      <div
+        className="rounded-[8px] px-3 py-2 text-[12.5px] leading-[1.55] whitespace-pre-wrap"
+        style={{
+          backgroundColor: 'var(--bg-muted)',
+          color: 'var(--text-primary)',
+        }}
+      >
+        {msg.text}
+      </div>
+    );
+  }
+
+  const statusText = msg.error
+    ? 'Error'
+    : isStreamingThis
+    ? ''
+    : msg.badge && msg.badge !== 'Replied'
+    ? msg.badge
+    : '';
+
+  return (
+    <div className="group space-y-2 px-0.5">
+      {/* Quiet unboxed turn header */}
+      <div className="flex items-center gap-1.5 text-[11px]">
+        <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+          Agent
+        </span>
+        {statusText && (
+          <>
+            <span aria-hidden="true" style={{ color: 'var(--text-tertiary)' }}>
+              ·
+            </span>
+            <span
+              style={{
+                color: msg.error ? 'var(--status-error)' : 'var(--text-tertiary)',
+              }}
+            >
+              {statusText}
+            </span>
+          </>
+        )}
+        <div className="ml-auto flex items-center gap-1.5">
+          {msg.usage && msg.usage.totalTokens > 0 && (
+            <span
+              className="font-mono text-[10px] tabular-nums opacity-0 transition-opacity group-hover:opacity-100"
+              style={{ color: 'var(--text-tertiary)' }}
+              title={`Input: ${msg.usage.inputTokens.toLocaleString()} · Output: ${msg.usage.outputTokens.toLocaleString()} tokens`}
+            >
+              {msg.usage.totalTokens >= 1000
+                ? `${(msg.usage.totalTokens / 1000).toFixed(1)}k tok`
+                : `${msg.usage.totalTokens} tok`}
+            </span>
+          )}
+          {!isStreamingThis && msg.text && (
+            <button
+              type="button"
+              onClick={() => onCopy(msg.id, msg.text)}
+              title="Copy reply"
+              aria-label="Copy reply"
+              className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-[4px] opacity-0 transition-opacity group-hover:opacity-100 hover:bg-[var(--bg-muted)]"
+              style={{ color: 'var(--text-tertiary)' }}
+            >
+              {copied ? (
+                <Check className="h-3 w-3" style={{ color: 'var(--status-success)' }} />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Collapsible Reasoning */}
+      {msg.reasoning && (
+        <ThoughtDisclosure reasoning={msg.reasoning} active={isStreamingThis && !msg.text} />
+      )}
+
+      {/* Quiet Activity Trace */}
+      {msg.tools && msg.tools.length > 0 && (
+        <ActivityTrace tools={msg.tools} active={isStreamingThis} isLatest={isLatest} />
+      )}
+
+      {/* Live Inline Stage Indicator */}
+      {isStreamingThis && stepLabel && (
+        <div
+          className="flex items-center gap-1.5 text-[11px]"
+          style={{ color: 'var(--text-tertiary)' }}
+        >
+          <Loader2
+            className="h-3 w-3 shrink-0 animate-spin"
+            style={{ color: 'var(--accent-brand)' }}
+          />
+          <span className="truncate">{stepLabel}</span>
+        </div>
+      )}
+
+      {msg.text && <AgentMarkdown text={msg.text} isError={Boolean(msg.error)} />}
+
+      {/* Expandable Diff Cards */}
+      {msg.changes && msg.changes.length > 0 && (
+        <div className="space-y-1.5 pt-0.5">
+          {msg.changes.map((chg) => (
+            <ChangeDiffCard
+              key={chg.id}
+              change={chg}
+              defaultOpen={isLatest}
+              onJumpToFileLine={onJumpToFileLine}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Quiet Undo Affordance */}
+      {msg.canRevert && (
+        <div className="pt-0.5">
+          <button
+            type="button"
+            onClick={onRevert}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[11px] font-medium transition-colors hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
+            style={{ color: 'var(--text-tertiary)' }}
+          >
+            <RotateCcw className="h-3 w-3" />
+            <span>Undo change</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+});
 
 /**
  * Renders the collapsible right-hand AI Agent conversation rail shared across
@@ -182,12 +418,12 @@ export function AgentRailPane({
     [messages]
   );
 
-  const handleScroll = () => {
+  const handleScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     stickToBottomRef.current = distanceFromBottom < 80;
-  };
+  }, []);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -196,15 +432,17 @@ export function AgentRailPane({
     }
   }, [messages, stepLabel, generating]);
 
-  const handleCopy = async (id: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedId(id);
-      window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
-    } catch {
-      // Clipboard unavailable
-    }
-  };
+  const handleCopy = useCallback((id: string, text: string) => {
+    navigator.clipboard
+      .writeText(text)
+      .then(() => {
+        setCopiedId(id);
+        window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
+      })
+      .catch(() => {
+        // Clipboard unavailable
+      });
+  }, []);
 
   const handleDrop = (e: React.DragEvent) => {
     if (!onDropUrl) return;
@@ -235,32 +473,24 @@ export function AgentRailPane({
         boxShadow: dragOverLink ? 'inset 0 0 0 1px var(--accent-brand)' : undefined,
       }}
     >
-      {/* Aligned h-9 Header (matches Write & Code Studio 1:1) */}
+      {/* Calm h-9 Header (aligned 1:1 with Write & Code Studio toolbars) */}
       <div
-        className="flex h-9 shrink-0 items-center justify-between border-b px-2.5"
+        className="flex h-9 shrink-0 items-center justify-between border-b px-3"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-hairline)',
         }}
       >
-        <div className="flex items-center gap-1.5">
-          <span
-            className="text-[11px] font-semibold tracking-wide uppercase"
-            style={{ color: 'var(--text-secondary)' }}
-          >
+        <div className="flex items-center gap-2">
+          <span className="text-[12px] font-semibold" style={{ color: 'var(--text-primary)' }}>
             {title}
           </span>
           {generating && (
-            <span
-              className="inline-flex items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-[9.5px] font-medium"
-              style={{
-                backgroundColor: 'var(--bg-muted)',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              <Loader2 className="h-2.5 w-2.5 animate-spin" />
-              <span>Active</span>
-            </span>
+            <Loader2
+              className="h-3 w-3 animate-spin"
+              style={{ color: 'var(--accent-brand)' }}
+              aria-label="Working"
+            />
           )}
         </div>
         <div className="flex items-center gap-0.5">
@@ -270,7 +500,7 @@ export function AgentRailPane({
               onClick={() => setHistoryOpen((v) => !v)}
               title="Version checkpoints"
               aria-label="Version checkpoints"
-              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-1.5 font-mono text-[10px] transition-colors hover:bg-[var(--bg-muted)]"
+              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-1.5 font-mono text-[10.5px] tabular-nums transition-colors hover:bg-[var(--bg-muted)]"
               style={{
                 backgroundColor: historyOpen ? 'var(--bg-muted)' : 'transparent',
                 color: 'var(--text-secondary)',
@@ -286,7 +516,7 @@ export function AgentRailPane({
               onClick={onClear}
               title="Clear conversation"
               aria-label="Clear conversation"
-              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--bg-muted)]"
+              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
               style={{ color: 'var(--text-tertiary)' }}
             >
               <Trash2 className="h-3 w-3" />
@@ -297,28 +527,28 @@ export function AgentRailPane({
             onClick={onCollapse}
             title={`Hide ${title.toLowerCase()}`}
             aria-label={`Hide ${title.toLowerCase()}`}
-            className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--bg-muted)]"
+            className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
             style={{ color: 'var(--text-secondary)' }}
           >
-            <PanelRightClose className="h-3 w-3" />
+            <PanelRightClose className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
 
-      {/* Live Context Strip (shows exactly what the agent can see + session tokens) */}
+      {/* Quiet Unboxed Context Line */}
       {(contextBar || sessionTokens > 0) && (
         <div
-          className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-2.5 py-1 text-[10px]"
+          className="flex shrink-0 items-center gap-1.5 border-b px-3 py-1.5 text-[10.5px]"
           style={{
-            backgroundColor: 'var(--bg-surface)',
+            backgroundColor: 'var(--bg-canvas)',
             borderColor: 'var(--border-hairline)',
             color: 'var(--text-tertiary)',
           }}
         >
-          {contextBar}
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 truncate">{contextBar}</div>
           {sessionTokens > 0 && (
             <span
-              className="ml-auto font-mono"
+              className="shrink-0 font-mono text-[10px] tabular-nums"
               title={`Total tokens used in this thread: ${sessionTokens.toLocaleString()}`}
             >
               {sessionTokens >= 1000
@@ -329,10 +559,10 @@ export function AgentRailPane({
         </div>
       )}
 
-      {/* Collapsible Multi-Step Checkpoint History */}
+      {/* Collapsible Checkpoint History */}
       {historyOpen && onRestoreCheckpoint && checkpoints.length > 0 && (
         <div
-          className="max-h-40 shrink-0 space-y-1 overflow-y-auto border-b px-2 py-1.5"
+          className="max-h-40 shrink-0 space-y-0.5 overflow-y-auto border-b px-2 py-1.5"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-hairline)',
@@ -346,11 +576,14 @@ export function AgentRailPane({
                 onRestoreCheckpoint(cp.id);
                 setHistoryOpen(false);
               }}
-              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[5px] px-2 py-1 text-left text-[10.5px] transition-colors hover:bg-[var(--bg-muted)]"
+              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[5px] px-2 py-1 text-left text-[11px] transition-colors hover:bg-[var(--bg-muted)]"
               style={{ color: 'var(--text-primary)' }}
             >
               <span className="truncate font-medium">{cp.label}</span>
-              <span className="shrink-0 font-mono text-[9.5px]" style={{ color: 'var(--text-tertiary)' }}>
+              <span
+                className="shrink-0 font-mono text-[10px] tabular-nums"
+                style={{ color: 'var(--text-tertiary)' }}
+              >
                 {cp.timestamp}
               </span>
             </button>
@@ -362,18 +595,21 @@ export function AgentRailPane({
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="min-h-0 flex-1 space-y-3 overflow-y-auto px-2.5 py-2.5"
+        className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-3"
       >
         {messages.length === 0 && !generating ? (
           <div className="flex h-full flex-col justify-end pb-1">
-            <p className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+            <p className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
               {emptyHeading}
             </p>
-            <p className="mt-1 text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            <p
+              className="mt-1 text-[11.5px] leading-relaxed"
+              style={{ color: 'var(--text-secondary)' }}
+            >
               {emptySubtitle}
             </p>
             {suggestions.length > 0 && (
-              <div className="mt-2.5 space-y-1.5">
+              <div className="mt-3 space-y-1">
                 {suggestions.map((item) => (
                   <button
                     key={item}
@@ -382,11 +618,8 @@ export function AgentRailPane({
                       stickToBottomRef.current = true;
                       onSend(item);
                     }}
-                    className="block w-full cursor-pointer rounded-[6px] border px-2.5 py-1.5 text-left text-[11px] leading-snug transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface)]"
-                    style={{
-                      borderColor: 'var(--border-hairline)',
-                      color: 'var(--text-secondary)',
-                    }}
+                    className="block w-full cursor-pointer rounded-[6px] px-2.5 py-1.5 text-left text-[11.5px] leading-snug transition-colors hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+                    style={{ color: 'var(--text-secondary)' }}
                   >
                     {item}
                   </button>
@@ -397,205 +630,27 @@ export function AgentRailPane({
         ) : (
           <>
             {messages.map((msg, msgIdx) => {
-              const isStreamingThis =
-                generating && msgIdx === messages.length - 1 && msg.role === 'assistant';
-              const badgeLabel = msg.error
-                ? 'Error'
-                : isStreamingThis
-                ? 'Working'
-                : msg.badge || (msg.tools && msg.tools.length > 0 ? 'Done' : '');
+              const isLatest = msgIdx === messages.length - 1;
+              const isStreamingThis = generating && isLatest && msg.role === 'assistant';
               return (
-                <div key={msg.id} className="space-y-1.5">
-                  {msg.role === 'user' ? (
-                    <div
-                      className="rounded-[6px] px-2.5 py-1.5 text-xs leading-relaxed"
-                      style={{
-                        backgroundColor: 'var(--bg-muted)',
-                        color: 'var(--text-primary)',
-                      }}
-                    >
-                      {msg.text}
-                    </div>
-                  ) : (
-                    <div className="group space-y-1.5 px-0.5 text-xs leading-relaxed">
-                      {/* Agent Prefix + Status Badge + Token Usage */}
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className="text-[10.5px] font-semibold tracking-tight"
-                          style={{ color: 'var(--text-primary)' }}
-                        >
-                          Agent
-                        </span>
-                        {badgeLabel && (
-                          <span
-                            className="inline-flex items-center rounded-[4px] border px-1.5 py-0.2 text-[9.5px] font-medium"
-                            style={{
-                              borderColor: msg.error
-                                ? 'rgba(239, 68, 68, 0.35)'
-                                : 'var(--border-hairline)',
-                              backgroundColor: msg.error
-                                ? 'rgba(239, 68, 68, 0.08)'
-                                : 'var(--bg-surface)',
-                              color: msg.error ? 'var(--status-error)' : 'var(--text-secondary)',
-                            }}
-                          >
-                            {badgeLabel}
-                          </span>
-                        )}
-                        <div className="ml-auto flex items-center gap-1">
-                          {msg.usage && msg.usage.totalTokens > 0 && (
-                            <span
-                              className="font-mono text-[9.5px]"
-                              style={{ color: 'var(--text-tertiary)' }}
-                              title={`Input: ${msg.usage.inputTokens.toLocaleString()} · Output: ${msg.usage.outputTokens.toLocaleString()} tokens`}
-                            >
-                              {msg.usage.totalTokens >= 1000
-                                ? `${(msg.usage.totalTokens / 1000).toFixed(1)}k tok`
-                                : `${msg.usage.totalTokens} tok`}
-                            </span>
-                          )}
-                          {!isStreamingThis && msg.text && (
-                            <button
-                              type="button"
-                              onClick={() => void handleCopy(msg.id, msg.text)}
-                              title="Copy reply"
-                              aria-label="Copy reply"
-                              className="inline-flex h-4.5 w-4.5 cursor-pointer items-center justify-center rounded opacity-0 transition-opacity group-hover:opacity-100 hover:bg-[var(--bg-muted)]"
-                              style={{ color: 'var(--text-tertiary)' }}
-                            >
-                              {copiedId === msg.id ? (
-                                <Check className="h-2.5 w-2.5" style={{ color: 'var(--status-success)' }} />
-                              ) : (
-                                <Copy className="h-2.5 w-2.5" />
-                              )}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Collapsible Reasoning Block */}
-                      {msg.reasoning && (
-                        <ThoughtDisclosure reasoning={msg.reasoning} active={isStreamingThis && !msg.text} />
-                      )}
-
-                      {/* Tool / Edit Action Feedback (always visible live & after completion) */}
-                      {msg.tools && msg.tools.length > 0 && (
-                        <div
-                          className="space-y-1 rounded-[6px] border px-2.5 py-2 font-mono text-[10.5px]"
-                          style={{
-                            backgroundColor: 'var(--bg-surface)',
-                            borderColor: 'var(--border-hairline)',
-                            color: 'var(--text-primary)',
-                          }}
-                        >
-                          {msg.tools.map((toolItem, idx) => {
-                            const { verb, detail, isError, isPending } = parseToolBadge(toolItem);
-                            return (
-                              <div key={idx} className="flex items-center gap-1.5">
-                                {isPending ? (
-                                  <Loader2
-                                    className="h-3 w-3 shrink-0 animate-spin"
-                                    style={{ color: 'var(--accent-brand)' }}
-                                  />
-                                ) : isError ? (
-                                  <AlertCircle
-                                    className="h-3 w-3 shrink-0"
-                                    style={{ color: 'var(--status-error)' }}
-                                  />
-                                ) : (
-                                  <Check
-                                    className="h-3 w-3 shrink-0"
-                                    style={{ color: 'var(--status-success)' }}
-                                  />
-                                )}
-                                <span
-                                  className="shrink-0 rounded-[3px] px-1.5 py-0.2 text-[9px] font-semibold uppercase"
-                                  style={{
-                                    backgroundColor: isError
-                                      ? 'rgba(239, 68, 68, 0.12)'
-                                      : isPending
-                                      ? 'var(--tint-rose-bg)'
-                                      : 'var(--bg-muted)',
-                                    color: isError
-                                      ? 'var(--status-error)'
-                                      : isPending
-                                      ? 'var(--tint-rose-fg)'
-                                      : 'var(--text-primary)',
-                                  }}
-                                >
-                                  {verb}
-                                </span>
-                                <span className="truncate">{detail}</span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      {/* Live Stage Indicator inside active turn */}
-                      {isStreamingThis && stepLabel && (
-                        <div
-                          className="flex items-center gap-1.5 rounded-[5px] border px-2 py-1 text-[10.5px]"
-                          style={{
-                            backgroundColor: 'var(--bg-surface)',
-                            borderColor: 'var(--border-hairline)',
-                            color: 'var(--text-secondary)',
-                          }}
-                        >
-                          <Loader2
-                            className="h-3 w-3 shrink-0 animate-spin"
-                            style={{ color: 'var(--accent-brand)' }}
-                          />
-                          <span className="truncate">{stepLabel}</span>
-                        </div>
-                      )}
-
-                      {msg.text && <AgentMarkdown text={msg.text} isError={Boolean(msg.error)} />}
-
-                      {/* Expandable What-Changed Diff Cards */}
-                      {msg.changes && msg.changes.length > 0 && (
-                        <div className="space-y-1">
-                          {msg.changes.map((chg) => (
-                            <ChangeDiffCard
-                              key={chg.id}
-                              change={chg}
-                              defaultOpen={msgIdx === messages.length - 1}
-                              onJumpToFileLine={onJumpToFileLine}
-                            />
-                          ))}
-                        </div>
-                      )}
-
-                      {msg.canRevert && (
-                        <div className="flex items-center gap-2 pt-0.5">
-                          <button
-                            type="button"
-                            onClick={onRevert}
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-[4px] border px-1.5 py-0.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--bg-muted)]"
-                            style={{
-                              borderColor: 'var(--border-hairline)',
-                              color: 'var(--text-secondary)',
-                            }}
-                          >
-                            <RotateCcw className="h-2.5 w-2.5" />
-                            <span>Discard / Undo</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
+                <AgentMessageRow
+                  key={msg.id}
+                  msg={msg}
+                  isLatest={isLatest}
+                  isStreamingThis={isStreamingThis}
+                  stepLabel={isStreamingThis ? stepLabel : ''}
+                  copied={copiedId === msg.id}
+                  onCopy={handleCopy}
+                  onRevert={onRevert}
+                  onJumpToFileLine={onJumpToFileLine}
+                />
               );
             })}
 
             {generating && messages[messages.length - 1]?.role !== 'assistant' && (
               <div
-                className="flex items-center gap-1.5 rounded-[6px] border px-2 py-1.5 text-[11px]"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-secondary)',
-                }}
+                className="flex items-center gap-1.5 px-0.5 text-[11.5px]"
+                style={{ color: 'var(--text-tertiary)' }}
               >
                 <Loader2
                   className="h-3 w-3 shrink-0 animate-spin"

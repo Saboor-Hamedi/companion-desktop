@@ -462,6 +462,7 @@ export const api = {
       model?: string;
       currentTitle?: string;
       currentContent?: string;
+      selectedText?: string;
       codeSummary?: string;
       history?: Array<{ role: 'user' | 'assistant'; content: string }>;
     },
@@ -487,6 +488,8 @@ export const api = {
         id: string;
         label: string;
         file?: 'html' | 'css' | 'js' | 'title' | 'body';
+        startLine?: number;
+        endLine?: number;
         added: number;
         removed: number;
         lines: string[];
@@ -501,6 +504,16 @@ export const api = {
         summary: string;
         changed: boolean;
         tools: string[];
+        changes?: Array<{
+          id: string;
+          label: string;
+          file?: 'html' | 'css' | 'js' | 'title' | 'body';
+          startLine?: number;
+          endLine?: number;
+          added: number;
+          removed: number;
+          lines: string[];
+        }>;
         usage?: { inputTokens: number; outputTokens: number; totalTokens: number };
       };
     }) => void,
@@ -512,6 +525,16 @@ export const api = {
     summary: string;
     changed: boolean;
     tools: string[];
+    changes?: Array<{
+      id: string;
+      label: string;
+      file?: 'html' | 'css' | 'js' | 'title' | 'body';
+      startLine?: number;
+      endLine?: number;
+      added: number;
+      removed: number;
+      lines: string[];
+    }>;
     usage?: { inputTokens: number; outputTokens: number; totalTokens: number };
   }> {
     const base = resolveApiBaseUrl();

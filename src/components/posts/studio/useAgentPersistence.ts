@@ -65,26 +65,33 @@ export function useAgentPersistence<T>(scope: 'write' | 'code', postId?: string)
     setCheckpoints(next.checkpoints);
   }, [storageKey]);
 
-  // Persist thread & checkpoints safely (quota-tolerant)
+  // Persist thread & checkpoints safely with a 450ms debounce so streaming never blocks the main thread
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    try {
-      const payload: StoredAgentState<T> = {
-        messages: messages.slice(-MAX_STORED_MESSAGES),
-        checkpoints: checkpoints.slice(-MAX_STORED_CHECKPOINTS),
-      };
-      window.localStorage.setItem(storageKey, JSON.stringify(payload));
-    } catch {
-      // If localStorage is full, retry keeping messages without heavy snapshots
+    const flush = () => {
       try {
-        window.localStorage.setItem(
-          storageKey,
-          JSON.stringify({ messages: messages.slice(-MAX_STORED_MESSAGES), checkpoints: [] })
-        );
+        const payload: StoredAgentState<T> = {
+          messages: messages.slice(-MAX_STORED_MESSAGES),
+          checkpoints: checkpoints.slice(-MAX_STORED_CHECKPOINTS),
+        };
+        window.localStorage.setItem(storageKey, JSON.stringify(payload));
       } catch {
-        // Storage unavailable
+        // If localStorage is full, retry keeping messages without heavy snapshots
+        try {
+          window.localStorage.setItem(
+            storageKey,
+            JSON.stringify({ messages: messages.slice(-MAX_STORED_MESSAGES), checkpoints: [] })
+          );
+        } catch {
+          // Storage unavailable
+        }
       }
-    }
+    };
+    const timer = window.setTimeout(flush, 450);
+    return () => {
+      window.clearTimeout(timer);
+      flush();
+    };
   }, [storageKey, messages, checkpoints]);
 
   const saveCheckpoint = useCallback((rawLabel: string, snapshot: T) => {

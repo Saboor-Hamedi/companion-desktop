@@ -6,7 +6,7 @@
  * safe external links using Companion's Paper / Warm / Night theme tokens.
  * Modularization rule: keep every source file strictly <= 700 lines.
  */
-import React from 'react';
+import React, { memo, useMemo } from 'react';
 import katex from 'katex';
 
 /** Safely renders inline LaTeX math for Agent rail messages. */
@@ -205,21 +205,32 @@ function renderInline(text: string): React.ReactNode[] {
 
 /**
  * Renders an Agent assistant message with clean, compact Markdown typography.
+ * Memoized so older conversation turns never re-parse while a new reply streams.
  */
-export function AgentMarkdown({ text, isError = false }: AgentMarkdownProps) {
+export const AgentMarkdown = memo(function AgentMarkdown({
+  text,
+  isError = false,
+}: AgentMarkdownProps) {
+  const blocks = useMemo(() => (isError ? [] : parseBlocks(text)), [text, isError]);
+
   if (isError) {
     return (
-      <p className="whitespace-pre-wrap text-xs leading-relaxed" style={{ color: 'var(--status-error)' }}>
+      <p
+        className="whitespace-pre-wrap text-[12.5px] leading-[1.6]"
+        style={{ color: 'var(--status-error)' }}
+      >
         {text}
       </p>
     );
   }
 
-  const blocks = parseBlocks(text);
   if (blocks.length === 0) return null;
 
   return (
-    <div className="space-y-2 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+    <div
+      className="space-y-2 text-[12.5px] leading-[1.6]"
+      style={{ color: 'var(--text-secondary)' }}
+    >
       {blocks.map((block, idx) => {
         if (block.type === 'code') {
           return (
@@ -234,7 +245,7 @@ export function AgentMarkdown({ text, isError = false }: AgentMarkdownProps) {
             >
               {block.lang && (
                 <div
-                  className="border-b px-2.5 py-1 font-mono text-[10px] uppercase tracking-wide"
+                  className="border-b px-2.5 py-1 font-mono text-[10px]"
                   style={{
                     borderColor: 'var(--border-hairline)',
                     color: 'var(--text-tertiary)',
@@ -244,7 +255,7 @@ export function AgentMarkdown({ text, isError = false }: AgentMarkdownProps) {
                 </div>
               )}
               <pre
-                className="overflow-x-auto px-2.5 py-2 font-mono text-[11px] leading-[1.45]"
+                className="overflow-x-auto px-2.5 py-2 font-mono text-[11px] leading-[1.5]"
                 style={{ color: 'var(--text-primary)' }}
               >
                 <code>{block.content}</code>
@@ -255,7 +266,7 @@ export function AgentMarkdown({ text, isError = false }: AgentMarkdownProps) {
 
         if (block.type === 'heading') {
           const sizeClass =
-            block.level === 1 ? 'text-[13px] font-semibold' : 'text-xs font-semibold';
+            block.level === 1 ? 'text-[13.5px] font-semibold' : 'text-[12.5px] font-semibold';
           return (
             <p key={idx} dir="auto" className={sizeClass} style={{ color: 'var(--text-primary)' }}>
               {renderInline(block.content)}
@@ -268,8 +279,11 @@ export function AgentMarkdown({ text, isError = false }: AgentMarkdownProps) {
             <blockquote
               key={idx}
               dir="auto"
-              className="border-s-2 ps-2.5 italic"
-              style={{ borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }}
+              className="rounded-[5px] px-2.5 py-1.5 italic"
+              style={{
+                backgroundColor: 'var(--bg-muted)',
+                color: 'var(--text-secondary)',
+              }}
             >
               {renderInline(block.content)}
             </blockquote>
@@ -280,7 +294,9 @@ export function AgentMarkdown({ text, isError = false }: AgentMarkdownProps) {
           return (
             <ul key={idx} dir="auto" className="list-disc space-y-1 ps-4">
               {block.items.map((item, j) => (
-                <li key={j} dir="auto">{renderInline(item)}</li>
+                <li key={j} dir="auto">
+                  {renderInline(item)}
+                </li>
               ))}
             </ul>
           );
@@ -290,7 +306,9 @@ export function AgentMarkdown({ text, isError = false }: AgentMarkdownProps) {
           return (
             <ol key={idx} dir="auto" className="list-decimal space-y-1 ps-4">
               {block.items.map((item, j) => (
-                <li key={j} dir="auto">{renderInline(item)}</li>
+                <li key={j} dir="auto">
+                  {renderInline(item)}
+                </li>
               ))}
             </ol>
           );
@@ -304,4 +322,4 @@ export function AgentMarkdown({ text, isError = false }: AgentMarkdownProps) {
       })}
     </div>
   );
-}
+});

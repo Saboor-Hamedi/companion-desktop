@@ -154,8 +154,9 @@ export function CodeStudioPanel({
   filesRef.current = files;
   consoleEntriesRef.current = consoleEntries;
 
-  /** Live debounced static diagnostics across index.html, styles.css, and script.js. */
+  /** Live debounced static diagnostics across index.html, styles.css, and script.js (paused while streaming partial files). */
   useEffect(() => {
+    if (aiGenerating) return;
     const timer = window.setTimeout(() => {
       if (!hasStudioCode(files)) {
         setDiagnostics([]);
@@ -163,9 +164,9 @@ export function CodeStudioPanel({
       }
       const report = diagnoseStudioProject(files);
       setDiagnostics(report.diagnostics);
-    }, 200);
+    }, 280);
     return () => window.clearTimeout(timer);
-  }, [files]);
+  }, [files, aiGenerating]);
 
   /** Handles smooth drag-to-resize for Agent rail, Editor/Preview split, and bottom Terminal. */
   useEffect(() => {
@@ -342,8 +343,36 @@ export function CodeStudioPanel({
       const currentDiags =
         opts?.targetDiagnostics ?? diagnoseStudioProject(previousFiles).diagnostics;
 
-      const updateAssistantMsg = (patch: Partial<AgentRailMessage>) => {
-        setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, ...patch } : m)));
+      let pendingPatch: Partial<AgentRailMessage> = {};
+      let pendingFilesDirty = false;
+      let rafId: number | null = null;
+
+      const flushFrame = () => {
+        rafId = null;
+        if (pendingFilesDirty) {
+          pendingFilesDirty = false;
+          onChangeFiles({ ...working });
+        }
+        const patch = pendingPatch;
+        pendingPatch = {};
+        if (Object.keys(patch).length > 0) {
+          setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, ...patch } : m)));
+        }
+      };
+
+      const updateAssistantMsg = (patch: Partial<AgentRailMessage>, immediate = false) => {
+        pendingPatch = { ...pendingPatch, ...patch };
+        if (immediate) {
+          if (rafId !== null) {
+            window.cancelAnimationFrame(rafId);
+            rafId = null;
+          }
+          flushFrame();
+          return;
+        }
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(flushFrame);
+        }
       };
 
       const controller = new AbortController();
@@ -383,24 +412,32 @@ export function CodeStudioPanel({
                 const pendingLabel = `writing ${ev.file === 'html' ? 'index.html' : ev.file === 'css' ? 'styles.css' : 'script.js'}…`;
                 if (!liveTools.includes(pendingLabel)) {
                   liveTools.push(pendingLabel);
-                  updateAssistantMsg({ tools: [...liveTools] });
+                  updateAssistantMsg({ tools: [...liveTools] }, true);
                 }
               }
             } else if (ev.type === 'file_update' && ev.file && typeof ev.content === 'string') {
               anyChanged = true;
               working[ev.file] = ev.content;
               setActiveFile(ev.file);
-              onChangeFiles({ ...working });
-              if (!ev.streaming && ev.detail) {
-                const fileName = ev.file === 'html' ? 'index.html' : ev.file === 'css' ? 'styles.css' : 'script.js';
-                const pendingIdx = liveTools.findIndex((t) => t === `writing ${fileName}…`);
-                if (pendingIdx !== -1) liveTools[pendingIdx] = ev.detail;
-                else liveTools.push(ev.detail);
-                updateAssistantMsg({ tools: [...liveTools] });
+              if (ev.streaming) {
+                pendingFilesDirty = true;
+                if (rafId === null) {
+                  rafId = window.requestAnimationFrame(flushFrame);
+                }
+              } else {
+                pendingFilesDirty = false;
+                onChangeFiles({ ...working });
+                if (ev.detail) {
+                  const fileName = ev.file === 'html' ? 'index.html' : ev.file === 'css' ? 'styles.css' : 'script.js';
+                  const pendingIdx = liveTools.findIndex((t) => t === `writing ${fileName}…`);
+                  if (pendingIdx !== -1) liveTools[pendingIdx] = ev.detail;
+                  else liveTools.push(ev.detail);
+                  updateAssistantMsg({ tools: [...liveTools] }, true);
+                }
               }
             } else if (ev.type === 'change_diff' && ev.change) {
               liveChanges.push(ev.change);
-              updateAssistantMsg({ changes: [...liveChanges] });
+              updateAssistantMsg({ changes: [...liveChanges] }, true);
               if (
                 ev.change.file === 'html' ||
                 ev.change.file === 'css' ||
@@ -416,11 +453,17 @@ export function CodeStudioPanel({
               }
             } else if (ev.type === 'tool_done' && ev.detail) {
               liveTools.push(ev.detail);
-              updateAssistantMsg({ tools: [...liveTools] });
+              updateAssistantMsg({ tools: [...liveTools] }, true);
             }
           },
           controller.signal
         );
+
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        flushFrame();
 
         const finalFiles: StudioProjectFiles = {
           html: result.html,
@@ -487,33 +530,43 @@ export function CodeStudioPanel({
           !changed &&
           Array.isArray(result.toolLog) &&
           result.toolLog.some((t) => !t.ok);
-        updateAssistantMsg({
-          text: result.summary || streamedText || (changed ? 'Updated your Code Studio files.' : ''),
-          tools: finalTools,
-          changes: finalChanges.length > 0 ? finalChanges : undefined,
-          badge: changed
-            ? opts?.mode === 'debug'
-              ? 'Fixed'
-              : 'Updated'
-            : hadFailedEdit
-            ? 'No changes'
-            : 'Replied',
-          usage: result.usage,
-          canRevert: changed,
-        });
+        updateAssistantMsg(
+          {
+            text: result.summary || streamedText || (changed ? 'Updated your Code Studio files.' : ''),
+            tools: finalTools,
+            changes: finalChanges.length > 0 ? finalChanges : undefined,
+            badge: changed
+              ? opts?.mode === 'debug'
+                ? 'Fixed'
+                : 'Updated'
+              : hadFailedEdit
+              ? 'No changes'
+              : 'Replied',
+            usage: result.usage,
+            canRevert: changed,
+          },
+          true
+        );
       } catch (err) {
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
         autoHealStateRef.current.armed = false;
         if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
           if (anyChanged) pushUndoSnapshot(previousFiles);
-          updateAssistantMsg({
-            text: streamedText || 'Generation stopped.',
-            badge: 'Stopped',
-            canRevert: anyChanged,
-          });
+          updateAssistantMsg(
+            {
+              text: streamedText || 'Generation stopped.',
+              badge: 'Stopped',
+              canRevert: anyChanged,
+            },
+            true
+          );
         } else {
           if (anyChanged) onChangeFiles(previousFiles);
           const errText = err instanceof Error ? err.message : 'Unable to reach AI Code Agent.';
-          updateAssistantMsg({ text: errText, error: true, canRevert: false });
+          updateAssistantMsg({ text: errText, error: true, canRevert: false }, true);
         }
       } finally {
         if (abortRef.current === controller) abortRef.current = null;
@@ -1055,30 +1108,22 @@ export function CodeStudioPanel({
             }}
             contextBar={
               <>
-                <span className="font-mono">
+                <span className="font-mono tabular-nums">
                   {[files.html.trim(), files.css.trim(), files.js.trim()].filter(Boolean).length}/3 files
                 </span>
                 {(title.trim() || postBody?.trim()) && (
-                  <span
-                    className="rounded-[4px] px-1.5 py-0.2 font-medium"
-                    style={{
-                      backgroundColor: 'var(--bg-muted)',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    Write post linked
-                  </span>
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>Post linked</span>
+                  </>
                 )}
                 {totalFixableErrors > 0 && (
-                  <span
-                    className="rounded-[4px] px-1.5 py-0.2 font-medium"
-                    style={{
-                      backgroundColor: 'var(--tint-rose-bg)',
-                      color: 'var(--tint-rose-fg)',
-                    }}
-                  >
-                    {totalFixableErrors} error{totalFixableErrors > 1 ? 's' : ''}
-                  </span>
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-medium tabular-nums" style={{ color: 'var(--status-error)' }}>
+                      {totalFixableErrors} error{totalFixableErrors > 1 ? 's' : ''}
+                    </span>
+                  </>
                 )}
               </>
             }

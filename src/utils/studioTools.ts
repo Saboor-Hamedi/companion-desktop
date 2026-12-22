@@ -107,6 +107,7 @@ function findTrimmedLineBlock(
   while (cleanTarget.length > 0 && cleanTarget[cleanTarget.length - 1] === '') cleanTarget.pop();
   if (cleanTarget.length === 0) return null;
 
+  let found: [number, number] | null = null;
   for (let i = 0; i <= sourceLines.length - cleanTarget.length; i++) {
     let matched = true;
     for (let j = 0; j < cleanTarget.length; j++) {
@@ -115,9 +116,13 @@ function findTrimmedLineBlock(
         break;
       }
     }
-    if (matched) return [i, i + cleanTarget.length];
+    if (matched) {
+      // If multiple identical blocks exist, reject ambiguous trimmed fallback
+      if (found) return null;
+      found = [i, i + cleanTarget.length];
+    }
   }
-  return null;
+  return found;
 }
 
 /** Strips accidental leading line numbers (`233: ` or `233 | `) if an LLM copied numbered lines into <search>. */
@@ -132,11 +137,8 @@ function stripAccidentalLineNumbers(text: string): string {
 
 /**
  * Performs a surgical replacement inside `source`.
- * 1) Exact match
- * 2) CRLF-normalized match
- * 3) Line-number-prefix stripped match
- * 4) Indentation-tolerant line-trimmed block match (handles 2-space vs 4-space drift)
- * 5) Unique internal-whitespace-collapsed block match
+ * Uses callback replacers (`() => replacement`) so `$&`, `$1`, or `$$` inside
+ * JS/CSS/Markdown code is NEVER misinterpreted by `String.prototype.replace`.
  */
 function applySurgicalUpdate(
   source: string,
@@ -145,13 +147,13 @@ function applySurgicalUpdate(
 ): { next: string; matched: boolean } {
   if (!target) return { next: source, matched: false };
   if (source.includes(target)) {
-    return { next: source.replace(target, replacement), matched: true };
+    return { next: source.replace(target, () => replacement), matched: true };
   }
   const normSource = source.replace(/\r\n/g, '\n');
   const normTarget = stripAccidentalLineNumbers(target.replace(/\r\n/g, '\n'));
   const normReplacement = stripAccidentalLineNumbers(replacement.replace(/\r\n/g, '\n'));
   if (normSource.includes(normTarget)) {
-    return { next: normSource.replace(normTarget, normReplacement), matched: true };
+    return { next: normSource.replace(normTarget, () => normReplacement), matched: true };
   }
   const sourceLines = normSource.split('\n');
   const targetLines = normTarget.split('\n');

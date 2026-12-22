@@ -169,6 +169,10 @@ aiRouter.post(
       typeof req.body?.currentTitle === 'string' ? req.body.currentTitle : undefined;
     const currentContent =
       typeof req.body?.currentContent === 'string' ? req.body.currentContent : undefined;
+    const selectedText =
+      typeof req.body?.selectedText === 'string' && req.body.selectedText.trim()
+        ? req.body.selectedText.slice(0, 4000)
+        : undefined;
     const codeSummary =
       typeof req.body?.codeSummary === 'string' ? req.body.codeSummary : undefined;
     const history = Array.isArray(req.body?.history)
@@ -202,7 +206,7 @@ aiRouter.post(
 
     try {
       await streamWriteAgent(
-        { prompt, tone, model, currentTitle, currentContent, codeSummary, history },
+        { prompt, tone, model, currentTitle, currentContent, selectedText, codeSummary, history },
         writeEvent,
         abortController.signal
       );

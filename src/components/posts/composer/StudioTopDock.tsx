@@ -108,23 +108,17 @@ export function StudioTopDock({
               key={tab.id}
               type="button"
               onClick={() => onSelectTab(tab.id)}
-              className="relative inline-flex cursor-pointer items-center gap-1.5 px-2.5 text-[11px] font-medium transition-colors"
+              className="relative inline-flex cursor-pointer items-center gap-1.5 px-3 text-[11.5px] font-medium whitespace-nowrap transition-colors"
               style={{
                 color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
               }}
             >
-              <Icon className="h-3 w-3" />
+              <Icon className="h-3.5 w-3.5" />
               <span>{tab.label}</span>
-              {tab.badge && (
-                <span
-                  className="h-1 w-1 rounded-full"
-                  style={{ backgroundColor: 'var(--accent-brand)' }}
-                />
-              )}
               {active && (
                 <span
                   aria-hidden="true"
-                  className="absolute inset-x-1.5 bottom-0 h-[1.5px]"
+                  className="absolute inset-x-2 bottom-0 h-[1.5px]"
                   style={{ backgroundColor: 'var(--text-primary)' }}
                 />
               )}
@@ -133,18 +127,15 @@ export function StudioTopDock({
         })}
       </nav>
 
-      {/* Right: Bundle readiness + Save Draft + Unified Publish / Save */}
-      <div className="flex items-center justify-end gap-1.5">
+      {/* Right: Quiet bundle summary + Save Draft + Publish */}
+      <div className="flex items-center justify-end gap-2">
         {bundleLabel && (
           <button
             type="button"
             onClick={onOpenPublish}
             title="Review publish details"
-            className="hidden h-6 cursor-pointer items-center rounded-[5px] border px-2 text-[10.5px] font-medium transition-colors hover:bg-[var(--bg-muted)] sm:inline-flex"
-            style={{
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-secondary)',
-            }}
+            className="hidden cursor-pointer items-center text-[11px] whitespace-nowrap transition-colors hover:text-[var(--text-primary)] sm:inline-flex"
+            style={{ color: 'var(--text-tertiary)' }}
           >
             {bundleLabel}
             {isPaid ? ` · $${(parseFloat(price) || 0).toFixed(2)}` : ''}
@@ -155,19 +146,16 @@ export function StudioTopDock({
           onClick={onSaveDraft}
           disabled={submitting || (!hasWriting && !hasCode)}
           title="Save current writing and Code Studio project privately as a draft"
-          className="inline-flex h-6 cursor-pointer items-center rounded-[5px] border px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-muted)] disabled:cursor-not-allowed disabled:opacity-45"
-          style={{
-            borderColor: 'var(--border-hairline)',
-            color: 'var(--text-primary)',
-          }}
+          className="inline-flex h-6.5 cursor-pointer items-center rounded-[5px] px-2 text-[11.5px] font-medium whitespace-nowrap transition-colors hover:bg-[var(--bg-muted)] disabled:cursor-not-allowed disabled:opacity-40"
+          style={{ color: 'var(--text-secondary)' }}
         >
-          Save Draft
+          Save draft
         </button>
         <button
           type="button"
           onClick={onOpenPublish}
           disabled={submitting}
-          className="inline-flex h-6 cursor-pointer items-center rounded-[5px] px-2.5 text-[11px] font-semibold transition-opacity hover:opacity-90 disabled:opacity-50"
+          className="inline-flex h-6.5 cursor-pointer items-center rounded-[5px] px-2.5 text-[11.5px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90 disabled:opacity-50"
           style={{
             backgroundColor: 'var(--accent-ink)',
             color: 'var(--text-inverse)',

@@ -322,6 +322,24 @@ export function PostCreatorModal({
   const bundleLabel =
     hasWriting && hasCode ? 'Post + Game' : hasCode ? 'Game' : hasWriting ? 'Post' : '';
 
+  const codeSummary = useMemo(
+    () =>
+      hasCode
+        ? [
+            summarizeStudioArchitecture(studioFiles),
+            studioFiles.html.trim()
+              ? `--- index.html ---\n${studioFiles.html.trim().slice(0, 900)}`
+              : '',
+            studioFiles.js.trim()
+              ? `--- script.js ---\n${studioFiles.js.trim().slice(0, 2200)}`
+              : '',
+          ]
+            .filter(Boolean)
+            .join('\n\n')
+        : undefined,
+    [hasCode, studioFiles]
+  );
+
   /** Reads a local cover image file (<= 2.5 MB) as a data URL. */
   const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -531,21 +549,7 @@ export function PostCreatorModal({
           canUseAi={canUseAi}
           showAiDrawer={showAiDrawer}
           aiPrompt={aiPrompt}
-          codeSummary={
-            hasCode
-              ? [
-                  summarizeStudioArchitecture(studioFiles),
-                  studioFiles.html.trim()
-                    ? `--- index.html ---\n${studioFiles.html.trim().slice(0, 900)}`
-                    : '',
-                  studioFiles.js.trim()
-                    ? `--- script.js ---\n${studioFiles.js.trim().slice(0, 2200)}`
-                    : '',
-                ]
-                  .filter(Boolean)
-                  .join('\n\n')
-              : undefined
-          }
+          codeSummary={codeSummary}
           onChangeProductType={setProductType}
           onChangeTitle={setTitle}
           onChangeContent={setContent}

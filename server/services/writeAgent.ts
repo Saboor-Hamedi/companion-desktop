@@ -1,11 +1,7 @@
 /**
  * @file server/services/writeAgent.ts
- * Token-efficient single-pass streaming Writing Agent powered exclusively via
- * the Supabase Edge Function (`companion-deepseek-ai`). Understands full post
- * draft + Code Studio context, obeys any requested language(s) strictly,
- * supports conversational Q&A, surgical `<edit>` updates, `<clear/>`, and live
- * streaming into the Write editor.
- * Modularization rule: keep every source file strictly <= 700 lines.
+ * Streaming Writing Agent powered via the Supabase Edge Function (`companion-deepseek-ai`).
+ * Supports conversational Q&A, selection-targeted & surgical `<edit>` updates, and live streaming.
  */
 import {
   isEdgeDeepSeekConfigured,
@@ -43,6 +39,7 @@ export interface WriteAgentRequest {
   model?: string;
   currentTitle?: string;
   currentContent?: string;
+  selectedText?: string;
   codeSummary?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
 }
@@ -54,6 +51,7 @@ export interface WriteAgentResult {
   summary: string;
   changed: boolean;
   tools: string[];
+  changes?: AgentChangeDiff[];
   usage?: CodeAgentUsage;
 }
 
@@ -99,32 +97,73 @@ function resolveWriteTokenBudget(kind: WriteKind, model: string): number {
   return isReasoning ? 24576 : 8192;
 }
 
-/** Applies an exact, CRLF-normalized, or trimmed-line surgical replacement to the draft body. */
-function applyDraftEdit(source: string, search: string, replace: string): { next: string; ok: boolean } {
+/** Normalizes smart/curly quotes & dashes so LLM prose searches match exact draft text reliably. */
+function normalizeProsePunctuation(str: string): string {
+  return str
+    .replace(/[\u2018\u2019\u2032]/g, "'")
+    .replace(/[\u201C\u201D\u2033]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/\u00A0/g, ' ');
+}
+
+/** Strips accidental outer markdown fences (` ```markdown ... ``` `) from `<content>` output. */
+function stripOuterMarkdownFence(raw: string): string {
+  const trimmed = raw.replace(/^\n/, '').trim();
+  const match = trimmed.match(/^```(?:markdown|md|txt)?\s*\n([\s\S]*?)\n```\s*$/i);
+  return match ? match[1].trim() : trimmed;
+}
+
+/** Applies an exact, CRLF-normalized, smart-quote-tolerant, or trimmed-line surgical replacement to the draft body. */
+export function applyDraftEdit(source: string, search: string, replace: string): { next: string; ok: boolean } {
   if (!search) return { next: source, ok: false };
-  if (source.includes(search)) return { next: source.replace(search, replace), ok: true };
+  if (source.includes(search)) {
+    return { next: source.replace(search, () => replace), ok: true };
+  }
   const normSrc = source.replace(/\r\n/g, '\n');
   const normSearch = search.replace(/\r\n/g, '\n');
-  if (normSrc.includes(normSearch)) return { next: normSrc.replace(normSearch, replace), ok: true };
+  const normReplace = replace.replace(/\r\n/g, '\n');
+  if (normSrc.includes(normSearch)) {
+    return { next: normSrc.replace(normSearch, () => normReplace), ok: true };
+  }
 
-  // Fallback: match contiguous lines ignoring trailing whitespace per line
+  // Fallback 1: match contiguous lines ignoring trailing whitespace & smart punctuation differences
   const srcLines = normSrc.split('\n');
   const targetLines = normSearch.split('\n');
   if (targetLines.length > 0 && srcLines.length >= targetLines.length) {
+    let foundIdx = -1;
+    let foundCount = 0;
     for (let i = 0; i <= srcLines.length - targetLines.length; i++) {
       let matched = true;
       for (let j = 0; j < targetLines.length; j++) {
-        if (srcLines[i + j].trimEnd() !== targetLines[j].trimEnd()) {
+        if (
+          normalizeProsePunctuation(srcLines[i + j].trimEnd()) !==
+          normalizeProsePunctuation(targetLines[j].trimEnd())
+        ) {
           matched = false;
           break;
         }
       }
       if (matched) {
-        const before = srcLines.slice(0, i);
-        const after = srcLines.slice(i + targetLines.length);
-        return { next: [...before, replace.replace(/\r\n/g, '\n'), ...after].join('\n'), ok: true };
+        foundIdx = i;
+        foundCount++;
       }
     }
+    if (foundCount === 1 && foundIdx !== -1) {
+      const before = srcLines.slice(0, foundIdx);
+      const after = srcLines.slice(foundIdx + targetLines.length);
+      return { next: [...before, normReplace, ...after].join('\n'), ok: true };
+    }
+  }
+
+  // Fallback 2: unique substring match after smart-quote & dash normalization (same string length)
+  const foldedSrc = normalizeProsePunctuation(normSrc);
+  const foldedSearch = normalizeProsePunctuation(normSearch);
+  const firstIdx = foldedSrc.indexOf(foldedSearch);
+  if (firstIdx !== -1 && foldedSrc.indexOf(foldedSearch, firstIdx + 1) === -1) {
+    return {
+      next: `${normSrc.slice(0, firstIdx)}${normReplace}${normSrc.slice(firstIdx + foldedSearch.length)}`,
+      ok: true,
+    };
   }
   return { next: source, ok: false };
 }
@@ -204,6 +243,11 @@ function buildWriteMessages(
   if (params.currentTitle?.trim() || params.currentContent?.trim()) {
     parts.push(
       `[CURRENT POST DRAFT]\nTitle: ${params.currentTitle || '(untitled)'}\nBody:\n${(params.currentContent || '').slice(0, MAX_DRAFT_CONTEXT_CHARS)}`
+    );
+  }
+  if (params.selectedText?.trim()) {
+    parts.push(
+      `[USER SELECTED PASSAGE — focus surgical <edit> on this exact passage unless asked otherwise]\n${params.selectedText.slice(0, 4000)}`
     );
   }
   if (params.codeSummary?.trim()) {
@@ -328,7 +372,7 @@ export async function streamWriteAgent(
       }
 
       const closeTag = `</${state.mode}>`;
-      const closeIdx = buffer.indexOf(closeTag);
+      const closeIdx = buffer.toLowerCase().indexOf(closeTag);
       if (closeIdx !== -1) {
         const inner = buffer.slice(0, closeIdx);
         buffer = buffer.slice(closeIdx + closeTag.length);
@@ -370,8 +414,8 @@ export async function streamWriteAgent(
             onEvent({ type: 'category_update', category: cat });
           }
         } else if (state.mode === 'content') {
-          const full = (state.buf + inner).replace(/^\n/, '').trim();
-          const prevContent = baseContent;
+          const full = stripOuterMarkdownFence(state.buf + inner);
+          const prevContent = workingContent;
           workingContent = full;
           if (prevContent !== full) {
             const diff = buildCompactDiff('Post Body', prevContent, full, 'body');
@@ -580,6 +624,41 @@ export async function streamWriteAgent(
     }
   }
 
+  // Automatic apply recovery if model claimed an edit in prose without emitting XML tags
+  const preRecoveryChanged = workingTitle !== baseTitle || workingContent !== baseContent;
+  const claimedEditInProse =
+    /\b(updated|edited|changed|modified|rewrote|polished|tightened|translated|added|fixed|i'?ve\s+(?:updated|edited|rewritten|polished|added)|i\s+have\s+(?:updated|edited|rewritten|polished|added))\b/i.test(
+      summaryText
+    );
+  if (!preRecoveryChanged && kind !== 'chat' && !abortSignal?.aborted && claimedEditInProse) {
+    onEvent({ type: 'status', label: 'Applying edits to draft…' });
+    try {
+      const applyPrompt = [
+        `User request: ${params.prompt}`,
+        '',
+        'You replied in prose without emitting `<edit>`, `<title>`, or `<content>` XML tags, so ZERO changes were written to the editor.',
+        hasDraft
+          ? 'Apply the requested change NOW using exact `<edit><search>exact verbatim text</search><replace>updated text</replace></edit>` blocks (or `<content>full body</content>` if rewriting everything). Emit ONLY XML tags.'
+          : 'Emit `<title>...</title>` and `<content>...</content>` NOW. Emit ONLY XML tags.',
+        '',
+        hasDraft
+          ? `--- CURRENT DRAFT ---\nTitle: ${workingTitle}\nBody:\n${workingContent.slice(0, MAX_DRAFT_CONTEXT_CHARS)}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      await runWritePass(
+        'Emit ONLY XML tags (`<title>`, `<edit><search>...</search><replace>...</replace></edit>`, or `<content>`). Zero prose outside XML tags.',
+        [{ role: 'user', content: applyPrompt }],
+        Math.min(maxBudget, 8192),
+        0.15
+      );
+      drain(true);
+    } catch {
+      // Handled by honesty guard below
+    }
+  }
+
   const changed = workingTitle !== baseTitle || workingContent !== baseContent;
   const trimmedSummary = summaryText.trim();
   if (!trimmedSummary && !changed) {
@@ -593,16 +672,23 @@ export async function streamWriteAgent(
 
   const fallbackWriteSummary =
     changes.length > 0
-      ? `Updated ${changes.map((c) => `${c.label} (+${c.added}/-${c.removed})`).join(', ')}. Let me know if you'd like to adjust the tone, add a section, or build a game from this post!`
+      ? `Updated ${changes.map((c) => `${c.label} (+${c.added}/-${c.removed})`).join(', ')}. Let me know if you'd like to refine the tone or expand a section.`
       : 'Done. What would you like to work on next?';
+
+  let finalSummary = trimmedSummary || fallbackWriteSummary;
+  if (!changed && (failedEdits.length > 0 || (kind !== 'chat' && claimedEditInProse))) {
+    finalSummary =
+      'No draft text was modified because the edit could not be matched cleanly. Highlight the exact passage you want changed or ask to rewrite the section.';
+  }
 
   const result: WriteAgentResult = {
     title: workingTitle,
     content: workingContent,
     category: resolvedCategory,
-    summary: trimmedSummary || fallbackWriteSummary,
+    summary: finalSummary,
     changed,
     tools,
+    changes: changes.length > 0 ? changes : undefined,
     usage: usage.totalTokens > 0 ? usage : undefined,
   };
   onEvent({ type: 'done', result });

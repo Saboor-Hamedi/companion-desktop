@@ -2,11 +2,11 @@
  * @file src/components/posts/studio/ChangeDiffCard.tsx
  * Compact, expandable IDE-style change diff card displayed inside the shared
  * Agent rail for both Code Studio files and Write tab draft edits.
- * Shows exact line ranges (`L230–L235`), `+N` / `-M` line counts, auto-expanded
- * unified diff lines for surgical edits, and click-to-jump into the Code Editor.
+ * Shows exact line ranges (`L230–235`), tabular `+N` / `-M` counts, theme-aware
+ * diff colors, and 1-click jump into the Code Editor.
  * Modularization rule: keep every source file strictly <= 700 lines.
  */
-import React, { useState } from 'react';
+import React, { memo, useState } from 'react';
 import { ArrowUpRight, ChevronDown, ChevronRight, FileCode2, FileText } from 'lucide-react';
 
 export interface AgentChangeDiffItem {
@@ -26,12 +26,14 @@ interface ChangeDiffCardProps {
   onJumpToFileLine?: (file: 'html' | 'css' | 'js', line: number) => void;
 }
 
-export function ChangeDiffCard({
+export const ChangeDiffCard = memo(function ChangeDiffCard({
   change,
   defaultOpen = true,
   onJumpToFileLine,
 }: ChangeDiffCardProps) {
-  const [open, setOpen] = useState(defaultOpen && change.lines.length > 0 && change.lines.length <= 26);
+  const [open, setOpen] = useState(
+    defaultOpen && change.lines.length > 0 && change.lines.length <= 24
+  );
   const isCodeFile = change.file === 'html' || change.file === 'css' || change.file === 'js';
   const lineRangeLabel =
     change.startLine && change.endLine
@@ -54,7 +56,7 @@ export function ChangeDiffCard({
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-2 py-1.5 text-left text-[10.5px] transition-colors hover:bg-[var(--bg-muted)]"
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-2.5 py-1.5 text-left text-[11px] transition-colors hover:bg-[var(--bg-muted)]"
         >
           {open ? (
             <ChevronDown className="h-3 w-3 shrink-0" style={{ color: 'var(--text-tertiary)' }} />
@@ -62,9 +64,9 @@ export function ChangeDiffCard({
             <ChevronRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-tertiary)' }} />
           )}
           {isCodeFile ? (
-            <FileCode2 className="h-3 w-3 shrink-0" style={{ color: 'var(--text-secondary)' }} />
+            <FileCode2 className="h-3 w-3 shrink-0" style={{ color: 'var(--text-tertiary)' }} />
           ) : (
-            <FileText className="h-3 w-3 shrink-0" style={{ color: 'var(--text-secondary)' }} />
+            <FileText className="h-3 w-3 shrink-0" style={{ color: 'var(--text-tertiary)' }} />
           )}
           <span
             className="min-w-0 truncate font-mono font-medium"
@@ -74,18 +76,17 @@ export function ChangeDiffCard({
           </span>
           {lineRangeLabel && (
             <span
-              className="shrink-0 rounded-[3px] px-1 py-0.2 font-mono text-[9.5px]"
-              style={{
-                backgroundColor: 'var(--bg-muted)',
-                color: 'var(--text-secondary)',
-              }}
+              className="shrink-0 font-mono text-[10px] tabular-nums"
+              style={{ color: 'var(--text-tertiary)' }}
             >
               {lineRangeLabel}
             </span>
           )}
-          <span className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-[10px] font-semibold">
-            {change.added > 0 && <span style={{ color: '#16a34a' }}>+{change.added}</span>}
-            {change.removed > 0 && <span style={{ color: '#dc2626' }}>-{change.removed}</span>}
+          <span className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-[10.5px] font-medium tabular-nums">
+            {change.added > 0 && <span style={{ color: 'var(--diff-add-fg)' }}>+{change.added}</span>}
+            {change.removed > 0 && (
+              <span style={{ color: 'var(--diff-del-fg)' }}>-{change.removed}</span>
+            )}
           </span>
         </button>
 
@@ -103,7 +104,7 @@ export function ChangeDiffCard({
             className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center border-l transition-colors hover:bg-[var(--bg-muted)]"
             style={{
               borderColor: 'var(--border-hairline)',
-              color: 'var(--text-secondary)',
+              color: 'var(--text-tertiary)',
             }}
           >
             <ArrowUpRight className="h-3 w-3" />
@@ -113,7 +114,7 @@ export function ChangeDiffCard({
 
       {open && change.lines.length > 0 && (
         <div
-          className="max-h-52 overflow-x-auto overflow-y-auto border-t font-mono text-[10px] leading-[15px]"
+          className="max-h-52 overflow-x-auto overflow-y-auto border-t font-mono text-[10.5px] leading-[16px]"
           style={{
             borderColor: 'var(--border-hairline)',
             backgroundColor: 'var(--bg-canvas)',
@@ -125,17 +126,17 @@ export function ChangeDiffCard({
             return (
               <div
                 key={idx}
-                className="px-2 py-0.2 whitespace-pre"
+                className="px-2.5 py-[1px] whitespace-pre"
                 style={{
                   backgroundColor: isAdd
-                    ? 'rgba(22, 163, 74, 0.12)'
+                    ? 'var(--diff-add-bg)'
                     : isDel
-                    ? 'rgba(220, 38, 38, 0.11)'
+                    ? 'var(--diff-del-bg)'
                     : 'transparent',
                   color: isAdd
-                    ? '#16a34a'
+                    ? 'var(--diff-add-fg)'
                     : isDel
-                    ? '#dc2626'
+                    ? 'var(--diff-del-fg)'
                     : 'var(--text-tertiary)',
                 }}
               >
@@ -147,4 +148,4 @@ export function ChangeDiffCard({
       )}
     </div>
   );
-}
+});

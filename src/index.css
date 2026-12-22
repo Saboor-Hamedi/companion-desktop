@@ -20,6 +20,7 @@
   --bg-muted: #ECEAE3;
   --text-primary: #161513;
   --text-secondary: #67655E;
+  --text-tertiary: #8F8B82;
   --text-inverse: #FFFFFF;
   --border-hairline: rgba(22, 21, 19, 0.085);
   --border-strong: rgba(22, 21, 19, 0.14);
@@ -30,6 +31,10 @@
   --paypal-blue-hover: #002366;
   --status-success: #15803D;
   --status-error: #DC2626;
+  --diff-add-bg: rgba(21, 128, 61, 0.10);
+  --diff-add-fg: #166534;
+  --diff-del-bg: rgba(220, 38, 38, 0.09);
+  --diff-del-fg: #B91C1C;
   --reader-scale: 1;
   --chrome-radius: 5px;
 
@@ -89,6 +94,7 @@
   --bg-muted: #E6DEC9;
   --text-primary: #211C16;
   --text-secondary: #756B5E;
+  --text-tertiary: #9C9182;
   --text-inverse: #FBF8F1;
   --border-hairline: rgba(33, 28, 22, 0.095);
   --border-strong: rgba(33, 28, 22, 0.16);
@@ -99,6 +105,10 @@
   --paypal-blue-hover: #002366;
   --status-success: #166534;
   --status-error: #B91C1C;
+  --diff-add-bg: rgba(22, 101, 52, 0.10);
+  --diff-add-fg: #166534;
+  --diff-del-bg: rgba(185, 28, 28, 0.09);
+  --diff-del-fg: #991B1B;
 
   --tint-article-bg: #E7ECEF;
   --tint-article-fg: #344F64;
@@ -133,6 +143,7 @@
   --bg-muted: #1B202C;
   --text-primary: #F3F5F8;
   --text-secondary: #98A1B0;
+  --text-tertiary: #6C7688;
   --text-inverse: #0B0D12;
   --border-hairline: rgba(255, 255, 255, 0.075);
   --border-strong: rgba(255, 255, 255, 0.14);
@@ -143,6 +154,10 @@
   --paypal-blue-hover: #005A96;
   --status-success: #34D399;
   --status-error: #F87171;
+  --diff-add-bg: rgba(52, 211, 153, 0.12);
+  --diff-add-fg: #6EE7B7;
+  --diff-del-bg: rgba(248, 113, 113, 0.13);
+  --diff-del-fg: #FCA5A5;
 
   --tint-article-bg: rgba(96, 165, 250, 0.13);
   --tint-article-fg: #93C5FD;

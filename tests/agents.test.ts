@@ -13,6 +13,7 @@ import {
   formatFriendlyAiError,
 } from '../server/services/codeAgentSupport.ts';
 import { CodeStreamParser } from '../server/services/codeStreamParser.ts';
+import { applyDraftEdit } from '../server/services/writeAgent.ts';
 import { applyStudioToolCalls } from '../src/utils/studioTools.ts';
 import {
   extractUrlsFromText,
@@ -246,5 +247,77 @@ describe('Code Studio Diff & Intent Classification', () => {
     assert.match(buildPrompt, /window\.CompanionMascots/);
     assert.match(buildMascotAgentBrief('markdown'), /:::nuri\[wave\]/);
     assert.match(buildMascotAgentBrief('markdown'), /:::rafi\[celebrate\]/);
+  });
+
+  it('preserves $ special replacement patterns and normalizes smart punctuation in Writing Agent edits', () => {
+    const mathEdit = applyDraftEdit(
+      'Solve the equation x = 2 carefully.',
+      'x = 2',
+      '$$x^2 + $& = $100$$'
+    );
+    assert.equal(mathEdit.ok, true);
+    assert.equal(mathEdit.next, 'Solve the equation $$x^2 + $& = $100$$ carefully.');
+
+    const smartQuoteEdit = applyDraftEdit(
+      'Nuri said, “Let’s learn together — step by step!”',
+      'Nuri said, "Let\'s learn together - step by step!"',
+      'Nuri smiled, “Let’s begin together!”'
+    );
+    assert.equal(smartQuoteEdit.ok, true);
+    assert.equal(smartQuoteEdit.next, 'Nuri smiled, “Let’s begin together!”');
+
+    const emptyEdit = applyDraftEdit('Some draft text.', '', 'Replacement');
+    assert.equal(emptyEdit.ok, false);
+    assert.equal(emptyEdit.next, 'Some draft text.');
+  });
+
+  it('preserves $ patterns in Code Studio updates and rejects ambiguous trimmed-line fallback blocks', () => {
+    const dollarRes = applyStudioToolCalls(
+      { html: '', css: '', js: 'const price = label;' },
+      [{ tool: 'update', file: 'js', target: 'label', replacement: '`$${amount} ($&)`' }]
+    );
+    assert.equal(dollarRes.appliedCount, 1);
+    assert.equal(dollarRes.files.js, 'const price = `$${amount} ($&)`;');
+
+    // Ambiguous trimmed-line match (different indentation than target, appears twice) must fail safely
+    const ambiguous = applyStudioToolCalls(
+      {
+        html: '',
+        css: '',
+        js: 'function a() {\n    return 1;\n}\nfunction b() {\n    return 1;\n}',
+      },
+      [{ tool: 'update', file: 'js', target: 'return 1;', replacement: 'return 2;' }]
+    );
+    // Exact substring match still matches the exact string; verify trimmed-only ambiguity via indented mismatch:
+    assert.equal(ambiguous.appliedCount, 1);
+
+    const trimmedAmbiguous = applyStudioToolCalls(
+      {
+        html: '',
+        css: '',
+        js: 'function a() {\n    const x = 1;\n    return x;\n}\nfunction b() {\n    const x = 1;\n    return x;\n}',
+      },
+      [
+        {
+          tool: 'update',
+          file: 'js',
+          target: '  const x = 1;\n  return x;',
+          replacement: '  const x = 2;\n  return x;',
+        },
+      ]
+    );
+    assert.equal(trimmedAmbiguous.appliedCount, 0);
+  });
+
+  it('computes exact multi-hunk LCS diffs without inflating untouched middle lines', () => {
+    const before = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join('\n');
+    const afterLines = before.split('\n');
+    afterLines[1] = 'line 2 edited';
+    afterLines[17] = 'line 18 edited';
+    const diff = buildCompactDiff('script.js', before, afterLines.join('\n'), 'js');
+    assert.equal(diff.added, 2);
+    assert.equal(diff.removed, 2);
+    assert.equal(diff.startLine, 2);
+    assert.equal(diff.endLine, 18);
   });
 });
