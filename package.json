@@ -14,7 +14,7 @@
     "node": ">=20.19.0"
   },
   "scripts": {
-    "dev": "tauri dev",
+    "dev": "tsx server.ts",
     "dev:web": "node scripts/dev.mjs --web",
     "dev:server": "tsx server.ts",
     "dev:renderer": "vite --port 3000 --strictPort",
