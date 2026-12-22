@@ -5,7 +5,7 @@
  * Extracted from `codeAgent.ts` so every module stays strictly <= 700 lines.
  */
 import vm from 'node:vm';
-import type { StudioProjectFiles } from '../../src/types/index.ts';
+import type { SelectedPreviewElement, StudioProjectFiles } from '../../src/types/index.ts';
 import {
   buildAgentErrorReport,
   type StudioDiagnostic,
@@ -20,6 +20,10 @@ import {
   buildVerifiedWorkspaceFacts,
   compressConversationHistory,
 } from './agentContextUtils.ts';
+import {
+  findPromptMatchingLines,
+  formatSelectedElementContext,
+} from './editContextHelper.ts';
 import { buildCompanionKitAgentBrief } from '../../src/utils/companionKit.ts';
 import { buildMascotAgentBrief } from '../../src/utils/mascots.ts';
 import {
@@ -62,6 +66,7 @@ export interface CodeAgentRequest {
   model?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   postContext?: { title: string; content: string };
+  selectedElement?: SelectedPreviewElement;
 }
 
 export interface CodeAgentResult {
@@ -312,6 +317,9 @@ export function classifyTask(
   if (explicitMode === 'build') return 'build';
   if (explicitMode === 'edit') return hasExisting ? 'edit' : 'build';
 
+  // User clicked an element in Canvas Edit Mode -> always treat as an edit when files exist
+  if (params.selectedElement && hasExisting) return 'edit';
+
   if (GREETING_ONLY_RE.test(clean)) return 'chat';
   if (QUESTION_INTENT_RE.test(clean) && !MUTATION_VERB_RE.test(clean) && !DEBUG_INTENT_RE.test(clean)) {
     return 'chat';
@@ -415,7 +423,7 @@ export function buildSystemPrompt(kind: TaskKind, hasAnyErrors: boolean): string
   const gameEngineStandards = [
     'GAME ENGINE, DESIGN & RUNTIME STANDARDS:',
     '- 3 files: `index.html` ("html", body markup only, NO `<link href="styles.css">` or `<script src="script.js">`), `styles.css` ("css", `box-sizing: border-box`, full-viewport `margin:0; width:100%; height:100%`), `script.js` ("js", 100% offline vanilla ES6+ JS, zero external CDNs).',
-    '- DESIGN CRAFT: Use `CompanionKit.theme.apply(...)` + `CompanionKit.ui` (HUD, Start/End/Pause modals) + `CompanionKit.fx` (sounds/confetti) whenever building kids games, quizzes, or lessons so UI, themes, and modals are consistent and token-efficient.',
+    '- DESIGN CRAFT: Use `CompanionKit.theme.apply(...)` + `CompanionKit.ui` (HUD, Start/End/Pause modals) + `CompanionKit.fx` (sounds/confetti) whenever building lessons, Cambridge curriculum activities, quizzes, interactive templates, or games so UI, themes, and modals are consistent and token-efficient.',
     '- Every DOM ID queried in `script.js` (`getElementById("X")`, `querySelector("#X")`) MUST match an exact `id="X"` present in `index.html` (or be null-guarded with `if (el)`). DOUBLE-CHECK every ID before closing `<file name="js">`.',
     '- Canvas games: use `CompanionKit.game.setupCanvas` + `CompanionKit.game.loop` + `CompanionKit.game.touchControls` (or crisp clamped `dt = Math.min(0.05, ...)`), clean `menu`/`playing`/`gameover` state machine, instant full state reset on restart, keyboard (`e.preventDefault()` on Arrows/Space) + pointer/touch input, zero NaN physics or runaway entity arrays.',
     mascotBrief,
@@ -449,10 +457,11 @@ export function buildSystemPrompt(kind: TaskKind, hasAnyErrors: boolean): string
   const formatRules =
     kind === 'edit'
       ? [
-          'SURGICAL EDITING RULE (CRITICAL):',
+          'EDITING RULES (CRITICAL — MAKE SURE EVERY REQUESTED CHANGE LANDS):',
           '- If the user is ONLY asking a question or brainstorming (no code change requested), reply in plain Markdown without XML tags.',
-          '- When making code changes to an existing project, you MUST emit actual `<edit file="html|css|js"><search>...</search><replace>...</replace></edit>` blocks (or `<file name="html|css|js">...</file>` if replacing most of a file). NEVER say you edited a file in `<summary>` without emitting `<edit>` or `<file>` tags!',
-          '- Copy `<search>` verbatim with exact indentation and NO line numbers from `[CURRENT FILES]` below.',
+          '- When `[SELECTED PREVIEW ELEMENT]` is provided, the user clicked that exact part of the preview canvas in Edit Mode. Focus your edit directly on that element, its styles, or the JS/CompanionKit call that renders it.',
+          '- You MUST emit actual `<edit file="html|css|js"><search>...</search><replace>...</replace></edit>` or `<file name="html|css|js">...</file>` XML tags for every change. NEVER claim you edited a file in `<summary>` without emitting XML tags!',
+          '- RELIABILITY RULE: For small files (`<= 120` lines) OR when modifying 3+ spots in one file, emit the complete updated `<file name="html|css|js">...</file>` so the update is guaranteed to apply cleanly. For larger files (`> 120` lines), use surgical `<edit>` blocks copying exact verbatim lines from `[CURRENT FILES]` or `[EXACT MATCHING CODE LINES]` (with NO line numbers).',
           '- Keep unchanged files untouched.',
           hasAnyErrors
             ? '- Note: there are existing errors listed in context. Only fix them if they relate to the user’s request (or briefly mention them in `<summary>`).'
@@ -461,6 +470,7 @@ export function buildSystemPrompt(kind: TaskKind, hasAnyErrors: boolean): string
           'OUTPUT FORMAT (strict XML tags, zero markdown fences around tags):',
           '<plan>1 friendly sentence speaking directly to the user about the exact change you are about to make.</plan>',
           '<edit file="html|css|js"><search>exact verbatim lines copied from current file (no line numbers)</search><replace>updated lines</replace></edit>',
+          'OR for small/multi-spot files: <file name="html|css|js">complete updated file content</file>',
           'Optional: <clear file="html|css|js"/> ONLY if explicitly requested.',
           '<summary>Conversational Markdown (2-4 sentences): explain clearly WHAT lines/behavior you changed and why, and offer 1 smart follow-up suggestion.</summary>',
         ].filter(Boolean)
@@ -567,6 +577,13 @@ export function buildUserMessages(
   }
 
   if (hasExisting && (kind === 'edit' || kind === 'debug' || kind === 'chat')) {
+    if (params.selectedElement) {
+      parts.push(formatSelectedElementContext(params.selectedElement, baseFiles));
+    }
+    if (kind === 'edit' || kind === 'debug') {
+      const promptMatches = findPromptMatchingLines(params.prompt, baseFiles);
+      if (promptMatches) parts.push(promptMatches);
+    }
     const fileDump = buildSmartFileContext(baseFiles, params.prompt, kind, params.activeFile);
     if (fileDump) {
       parts.push(`[CURRENT FILES — copy exact verbatim lines into <search>]\n${fileDump}`);

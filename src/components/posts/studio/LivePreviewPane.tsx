@@ -15,6 +15,7 @@ import {
   Code2,
   Maximize2,
   Monitor,
+  MousePointerClick,
   PanelRightOpen,
   Pause,
   Play,
@@ -63,6 +64,9 @@ export interface LivePreviewPaneProps {
   onReopenCode?: () => void;
   onReopenAgent?: () => void;
   isResizing?: boolean;
+  inspectMode?: boolean;
+  onToggleInspectMode?: () => void;
+  onFrameLoad?: () => void;
 }
 
 /**
@@ -98,6 +102,9 @@ export function LivePreviewPane({
   onReopenCode,
   onReopenAgent,
   isResizing = false,
+  inspectMode = false,
+  onToggleInspectMode,
+  onFrameLoad,
 }: LivePreviewPaneProps) {
   return (
     <div
@@ -179,6 +186,27 @@ export function LivePreviewPane({
               >
                 <RotateCcw className="h-3 w-3" />
               </button>
+
+              {canUseAi && onToggleInspectMode && (
+                <button
+                  type="button"
+                  onClick={onToggleInspectMode}
+                  aria-pressed={inspectMode}
+                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-2 text-[11px] font-medium whitespace-nowrap transition-colors hover:opacity-90"
+                  style={{
+                    backgroundColor: inspectMode ? 'var(--accent-brand)' : 'transparent',
+                    color: inspectMode ? '#ffffff' : 'var(--text-secondary)',
+                  }}
+                  title={
+                    inspectMode
+                      ? 'Exit visual Edit mode (Esc)'
+                      : 'Click any part of the preview to edit it with the Agent'
+                  }
+                >
+                  <MousePointerClick className="h-3 w-3 shrink-0" />
+                  <span>Edit</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -278,24 +306,51 @@ export function LivePreviewPane({
       {/* Sandboxed Blob Preview Canvas */}
       <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-2.5">
         {previewUrl ? (
-          <iframe
-            key={runNonce}
-            ref={frameRef}
-            title="Live Code Studio Preview"
-            sandbox="allow-scripts allow-pointer-lock allow-forms allow-modals"
-            src={previewUrl}
-            className={`h-full rounded-[6px] border bg-[#07090D] transition-all ${
-              isResizing ? 'pointer-events-none' : ''
-            }`}
-            style={{
-              width: viewport === 'mobile' ? '390px' : '100%',
-              maxWidth: '100%',
-              borderColor:
-                telemetry.crashed || errorCount > 0
+          <>
+            <iframe
+              key={runNonce}
+              ref={frameRef}
+              onLoad={onFrameLoad}
+              title="Live Code Studio Preview"
+              sandbox="allow-scripts allow-pointer-lock allow-forms allow-modals"
+              src={previewUrl}
+              className={`h-full rounded-[6px] border bg-[#07090D] transition-all ${
+                isResizing ? 'pointer-events-none' : ''
+              }`}
+              style={{
+                width: viewport === 'mobile' ? '390px' : '100%',
+                maxWidth: '100%',
+                borderColor: inspectMode
+                  ? 'var(--accent-brand)'
+                  : telemetry.crashed || errorCount > 0
                   ? 'rgba(220, 38, 38, 0.45)'
                   : 'var(--border-hairline)',
-            }}
-          />
+                boxShadow: inspectMode ? '0 0 0 1px var(--accent-brand)' : undefined,
+              }}
+            />
+            {inspectMode && onToggleInspectMode && (
+              <div
+                className="pointer-events-auto absolute top-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-md border px-2.5 py-1 text-[11px] font-medium shadow-sm backdrop-blur-md"
+                style={{
+                  backgroundColor: 'color-mix(in srgb, var(--bg-surface) 92%, transparent)',
+                  borderColor: 'var(--accent-brand)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <MousePointerClick className="h-3 w-3 shrink-0" style={{ color: 'var(--accent-brand)' }} />
+                <span className="whitespace-nowrap">Click any part to edit · Esc</span>
+                <button
+                  type="button"
+                  onClick={onToggleInspectMode}
+                  aria-label="Exit edit mode"
+                  className="ml-0.5 inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded hover:bg-[var(--bg-muted)]"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )}
+          </>
         ) : (
           <div className="max-w-xs select-none text-center">
             <p className="text-xs font-medium tracking-tight" style={{ color: 'var(--text-secondary)' }}>

@@ -11,6 +11,7 @@ import type {
   ProductAssetSummary,
   ProductType,
   PromoCoupon,
+  SelectedPreviewElement,
   StoreSort,
   SystemStatus,
   UserProfile,
@@ -627,6 +628,7 @@ export const api = {
     model?: string;
     history?: Array<{ role: 'user' | 'assistant'; content: string }>;
     postContext?: { title: string; content: string };
+    selectedElement?: SelectedPreviewElement;
   }): Promise<{
     html: string;
     css: string;
@@ -673,6 +675,7 @@ export const api = {
       model?: string;
       history?: Array<{ role: 'user' | 'assistant'; content: string }>;
       postContext?: { title: string; content: string };
+      selectedElement?: SelectedPreviewElement;
     },
     onEvent: (event: {
       type:

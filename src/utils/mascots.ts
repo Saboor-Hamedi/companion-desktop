@@ -38,9 +38,9 @@ export const MASCOT_PROFILES: Record<MascotId, MascotProfile> = {
     id: 'nuri',
     name: 'Nuri',
     role: 'Lantern Guide Bot',
-    tagline: 'Warm light for stories, Duas, Hijaiyah & gentle learning',
-    personality: 'Gentle, calm, warm, patient, greets with "Assalamu Alaikum!", celebrates with "MashaAllah!" and gives kind, reassuring hints.',
-    bestFor: 'Stories, Duas, Hijaiyah & Arabic alphabet, Islamic manners (Adab), welcoming intros, and calm hints.',
+    tagline: 'Calm guide for lessons, reading, stories, tutorials & gentle hints',
+    personality: 'Gentle, calm, warm, patient guide who welcomes learners naturally, gives clear step-by-step hints, and adapts tone to the subject (friendly academic encouragement for Cambridge/school lessons, or warm Islamic greetings when teaching Arabic/Islamic topics).',
+    bestFor: 'Lessons, Cambridge English & reading comprehension, stories, flashcards, tutorials, Arabic/Islamic lessons when requested, and calm hints.',
     primaryColor: '#0F9D8A',
     accentColor: '#F5B82E',
     surfaceTint: 'rgba(15, 157, 138, 0.08)',
@@ -51,9 +51,9 @@ export const MASCOT_PROFILES: Record<MascotId, MascotProfile> = {
     id: 'rafi',
     name: 'Rafi',
     role: 'Pocket Study Bot',
-    tagline: 'Playful buddy for quizzes, games, puzzles & star streaks',
-    personality: 'Playful, curious, energetic study buddy with golden headphones and a star belly badge who cheers on combos, challenges, and star streaks.',
-    bestFor: 'Quizzes, arcade mini-games, puzzles, math & science adventures, score streaks, and cheerful celebrations.',
+    tagline: 'Playful buddy for quizzes, games, math, science & star streaks',
+    personality: 'Playful, curious, energetic study buddy with golden headphones and a star badge who cheers on combos, math/science challenges, quizzes, and star streaks.',
+    bestFor: 'Quizzes, arcade mini-games, puzzles, Cambridge Math & Science adventures, score streaks, and cheerful celebrations.',
     primaryColor: '#10B981',
     accentColor: '#F59E0B',
     surfaceTint: 'rgba(245, 158, 11, 0.08)',
@@ -76,18 +76,18 @@ export function buildMascotAgentBrief(surface: 'code' | 'markdown' | 'tutor'): s
   const nuri = MASCOT_PROFILES.nuri;
   const rafi = MASCOT_PROFILES.rafi;
   const base = [
-    'OFFICIAL COMPANION CHARACTERS — NURI & RAFI (MUSLIM KIDS LEARNING COMPANIONS):',
+    'OFFICIAL COMPANION CHARACTERS — NURI & RAFI (ALL-SUBJECT LEARNING COMPANIONS):',
     `- **${nuri.name}** (id: \`"nuri"\`, aliases: nuri/nurif/noor/nur) — ${nuri.role}: Warm Emerald Teal (\`${nuri.primaryColor}\`) + Lantern Gold (\`${nuri.accentColor}\`), golden crescent topper, soft lantern glow. Personality: ${nuri.personality} Best for: ${nuri.bestFor}`,
     `- **${rafi.name}** (id: \`"rafi"\`, aliases: rafi/rafiq/rafee) — ${rafi.role}: Bright Mint-Emerald (\`${rafi.primaryColor}\`) + Honey Gold (\`${rafi.accentColor}\`), golden headphones, crescent-sprout antenna, 8-point star badge. Personality: ${rafi.personality} Best for: ${rafi.bestFor}`,
-    '- **Duo Teamwork**: Kids can play with Nuri alone, Rafi alone, switch between them, or see both together (e.g., Nuri welcomes & explains gently while Rafi hosts quiz rounds & cheers star streaks). Always keep tone warm, age-appropriate, encouraging, and never harsh on wrong answers.',
-    `- **6 Live Moods**: ${MASCOT_MOODS.map((m) => `\`"${m}"\``).join(', ')} (also supports friendly aliases like \`"salam"\`→wave, \`"correct"\`→celebrate, \`"wrong"\`→encourage, \`"curious"\`→thinking).`,
+    '- **Context-Aware Usage**: Match dialogue and tone to the user’s EXACT topic (e.g., Cambridge English/Math/Science, coding, geography, interactive templates, or Islamic/Arabic lessons). Do NOT force mascots into clean exam/productivity templates unless the user mentions Nuri/Rafi or asks for a friendly/kids experience.',
+    `- **6 Live Moods**: ${MASCOT_MOODS.map((m) => `\`"${m}"\``).join(', ')} (also supports friendly aliases like \`"greet"\`/\`"salam"\`→wave, \`"correct"\`→celebrate, \`"wrong"\`→encourage, \`"curious"\`→thinking).`,
   ];
 
   if (surface === 'code') {
     return [
       ...base,
-      '- **HTML5 Runtime (`window.CompanionMascots` — auto-injected offline, zero external assets)**: Whenever the user mentions Nuri (or Nurif), Rafi (or Rafiq), or asks for a kids game/quiz/lesson, ALWAYS use `window.CompanionMascots`:',
-      '  * DOM/Quiz UI: `const m = window.CompanionMascots.mount("mascotEl", { character: "nuri", mood: "wave", size: 88, speech: "Assalamu Alaikum!" });` then react live via `m.say("MashaAllah!", "celebrate")`, `m.say("Good try!", "encourage")`, `m.setMood("thinking")`, or `m.setCharacter("rafi")`.',
+      '- **HTML5 Runtime (`window.CompanionMascots` — auto-injected offline, zero external assets)**: Whenever the user mentions Nuri (or Nurif), Rafi (or Rafiq), or asks for a mascot-guided game/quiz/lesson, use `window.CompanionMascots`:',
+      '  * DOM/Quiz UI: `const m = window.CompanionMascots.mount("mascotEl", { character: "nuri", mood: "wave", size: 84, speech: "Ready to explore?" });` then react live via `m.say("Great work!", "celebrate")`, `m.say("Nice try!", "encourage")`, `m.setMood("thinking")`, or `m.setCharacter("rafi")`.',
       '  * Inline SVG: `el.innerHTML = window.CompanionMascots.svg("rafi", "happy", 72);`',
       '  * 2D Canvas games (60 FPS): `window.CompanionMascots.drawToCanvas(ctx, "nuri", mood, x, y, 72);` (or `"rafi"`).',
     ].join('\n');
@@ -96,14 +96,14 @@ export function buildMascotAgentBrief(surface: 'code' | 'markdown' | 'tutor'): s
   if (surface === 'markdown') {
     return [
       ...base,
-      '- **Markdown Callouts**: Whenever the user mentions Nuri (or Nurif), Rafi (or Rafiq), or asks for a kids lesson/story/quiz post, embed live animated mascot callouts using:',
-      '  `:::nuri[wave]` or `:::rafi[celebrate]` followed by their speech lines, closed with `:::` on its own line (you can include both Nuri and Rafi in the same post!).',
+      '- **Markdown Callouts**: Whenever the user mentions Nuri (or Nurif), Rafi (or Rafiq), or asks for a mascot-guided lesson/story/quiz post, embed live animated mascot callouts using:',
+      '  `:::nuri[wave]` or `:::rafi[celebrate]` followed by their speech lines, closed with `:::` on its own line.',
     ].join('\n');
   }
 
   return [
     ...base,
-    '- When answering questions about Nuri or Rafi, describe their exact roles, designs, and moods accurately. For kids lessons or quizzes, you may include `:::nuri[wave]` or `:::rafi[celebrate]` ... `:::` callout blocks.',
+    '- When answering questions about Nuri or Rafi, describe their exact roles, designs, and moods accurately. For guided lessons or quizzes, you may include `:::nuri[wave]` or `:::rafi[celebrate]` ... `:::` callout blocks.',
   ].join('\n');
 }
 

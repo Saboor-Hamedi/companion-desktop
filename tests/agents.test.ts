@@ -18,8 +18,16 @@ import {
   StreamingJsonEnvelopeUnwrapper,
   unwrapJsonAnswerEnvelope,
 } from '../server/services/edgeDeepSeek.ts';
+import {
+  findPromptMatchingLines,
+  formatSelectedElementContext,
+  sanitizeSelectedElement,
+} from '../server/services/editContextHelper.ts';
 import { applyDraftEdit } from '../server/services/writeAgent.ts';
-import { applyStudioToolCalls } from '../src/utils/studioTools.ts';
+import {
+  applyStudioToolCalls,
+  findClosestSnippetInFile,
+} from '../src/utils/studioTools.ts';
 import {
   extractUrlsFromText,
   isSafePublicUrl,
@@ -38,10 +46,14 @@ import {
 import {
   ADAB_MANNERS,
   buildCompanionKitRuntimeScript,
+  CAMBRIDGE_ENGLISH,
+  CAMBRIDGE_MATH,
+  CAMBRIDGE_SCIENCE,
   COMPANION_THEMES,
   DAILY_DUAS,
   FIVE_PILLARS,
   HIJAIYAH_LETTERS,
+  WORLD_GEOGRAPHY,
   WUDU_STEPS,
 } from '../src/utils/companionKit.ts';
 import {
@@ -374,7 +386,11 @@ describe('Code Studio Diff & Intent Classification', () => {
     assert.equal(capturedFiles.js, 'say("Salam", "wave");');
   });
 
-  it('bundles valid CompanionKit runtime (themes, modals, HUD, FX, 28 Hijaiyah, Duas, Wudu, Pillars, Adab) and strips cleanly on extraction', () => {
+  it('bundles valid CompanionKit runtime across Cambridge/general subjects, templates, and optional Arabic/Islamic packs', () => {
+    assert.ok(CAMBRIDGE_ENGLISH.length >= 10);
+    assert.ok(CAMBRIDGE_SCIENCE.length >= 10);
+    assert.ok(CAMBRIDGE_MATH.length >= 8);
+    assert.ok(WORLD_GEOGRAPHY.length >= 8);
     assert.equal(HIJAIYAH_LETTERS.length, 28);
     assert.equal(HIJAIYAH_LETTERS[0].char, 'ا');
     assert.equal(HIJAIYAH_LETTERS[27].char, 'ي');
@@ -382,22 +398,41 @@ describe('Code Studio Diff & Intent Classification', () => {
     assert.equal(WUDU_STEPS.length, 8);
     assert.ok(DAILY_DUAS.length >= 8);
     assert.ok(ADAB_MANNERS.length >= 8);
-    assert.equal(Object.keys(COMPANION_THEMES).length, 5);
+    assert.equal(Object.keys(COMPANION_THEMES).length, 6);
+    assert.ok(COMPANION_THEMES['slate-pro']);
 
-    // Verify generated browser runtime script has zero JS syntax errors in V8
+    // Verify generated browser runtime script compiles cleanly & makeMathQuiz produces valid questions
     const runtimeMarkup = buildCompanionKitRuntimeScript();
     const scriptMatch = runtimeMarkup.match(/<script[^>]*>([\s\S]*?)<\/script>/);
     assert.ok(scriptMatch && scriptMatch[1]);
-    assert.doesNotThrow(() => new vm.Script(scriptMatch[1], { filename: 'companionKit.js' }));
+    const sandbox: Record<string, unknown> = {
+      window: {} as Record<string, unknown>,
+      document: {
+        documentElement: { style: { setProperty: () => {} } },
+        body: null,
+      },
+    };
+    (sandbox.window as Record<string, unknown>).addEventListener = () => {};
+    vm.runInNewContext(scriptMatch[1], sandbox, { filename: 'companionKit.js' });
+    const kit = (sandbox.window as { CompanionKit?: { data: { makeMathQuiz: (o: Record<string, unknown>) => Array<{ prompt: string; answer: number; choices: number[] }>; science: () => unknown[]; english: () => unknown[] } } }).CompanionKit;
+    assert.ok(kit);
+    assert.ok(kit.data.science().length >= 10);
+    assert.ok(kit.data.english().length >= 10);
+    const quiz = kit.data.makeMathQuiz({ stage: 4, topic: 'multiply', count: 5 });
+    assert.equal(quiz.length, 5);
+    for (const q of quiz) {
+      assert.equal(q.choices.length, 4);
+      assert.ok(q.choices.includes(q.answer));
+    }
 
     // Verify auto-injection of BOTH CompanionKit & CompanionMascots and spotless extraction back
     const compiled = compileProjectToHtml(
       {
         html: '<canvas id="game"></canvas>',
         css: '#game { margin: 0 auto; }',
-        js: 'CompanionKit.theme.apply("lantern-night");\nCompanionKit.ui.showStart({ title: "Iqra Runner", mascot: "rafi" });',
+        js: 'CompanionKit.theme.apply("slate-pro");\nCompanionKit.ui.showStart({ title: "Cambridge Science", mascot: false });',
       },
-      { title: 'Iqra Runner' }
+      { title: 'Cambridge Science' }
     );
     assert.match(compiled, /window\.CompanionKit=/);
     assert.match(compiled, /window\.CompanionMascots=/);
@@ -418,6 +453,125 @@ describe('Code Studio Diff & Intent Classification', () => {
       assert.match(prompt, /CompanionKit\.fx/);
       assert.match(prompt, /CompanionKit\.data/);
       assert.match(prompt, /CompanionKit\.game/);
+      assert.match(prompt, /slate-pro/);
+      assert.match(prompt, /makeMathQuiz/);
     }
+  });
+
+  it('applies quote/semicolon/blank-line tolerant and anchor-bounded surgical updates plus closest-snippet hints', () => {
+    const js = [
+      'function jump() {',
+      "  const label = 'New quest! Let\\'s go!';",
+      '',
+      '  player.vy = -12;',
+      '  return label;',
+      '}',
+    ].join('\n');
+
+    // Quote style + missing blank line + missing trailing semicolon drift
+    const tolerant = applyStudioToolCalls(
+      { html: '', css: '', js },
+      [
+        {
+          tool: 'update',
+          file: 'js',
+          target: 'const label = "New quest! Let\\\'s go!"\nplayer.vy = -12',
+          replacement: '  const label = "Ready to learn!";\n  player.vy = -16;',
+        },
+      ]
+    );
+    assert.equal(tolerant.appliedCount, 1);
+    assert.match(tolerant.files.js, /Ready to learn!/);
+    assert.match(tolerant.files.js, /player\.vy = -16;/);
+
+    // Anchor-bounded block match (1 inner line slightly varied, unique first+last anchors)
+    const anchored = applyStudioToolCalls(
+      {
+        html: '',
+        css: '',
+        js: [
+          'function configureHud(score) {',
+          '  const badge = document.getElementById("scoreBadge");',
+          '  badge.textContent = "Score: " + score;',
+          '  badge.style.color = "#ffffff";',
+          '  return badge;',
+          '}',
+        ].join('\n'),
+      },
+      [
+        {
+          tool: 'update',
+          file: 'js',
+          target: [
+            'function configureHud(score) {',
+            '  const badge = document.getElementById("scoreBadge");',
+            '  badge.textContent = "Score: " + score;',
+            '  return badge;',
+            '}',
+          ].join('\n'),
+          replacement: [
+            'function configureHud(score) {',
+            '  const badge = document.getElementById("scoreBadge");',
+            '  badge.textContent = `Points: ${score}`;',
+            '  return badge;',
+            '}',
+          ].join('\n'),
+        },
+      ]
+    );
+    assert.equal(anchored.appliedCount, 1);
+    assert.match(anchored.files.js, /Points: \$\{score\}/);
+
+    // Closest snippet helper returns exact surrounding lines for retry guidance
+    const closest = findClosestSnippetInFile(js, 'player.vy = -999;\nreturn label;', 2);
+    assert.ok(closest);
+    assert.match(closest.snippet, /player\.vy = -12;/);
+  });
+
+  it('locates exact code lines for clicked preview elements & prompt quotes and compiles valid inspect bridge', () => {
+    const files = {
+      html: '<header id="topBar"><button id="startBtn" class="primary">Play Now</button></header>',
+      css: '#startBtn { background: #2563eb; color: #fff; }\n.primary { border-radius: 8px; }',
+      js: 'const startBtn = document.getElementById("startBtn");\nCompanionMascots.mount(el, "rafi", { greeting: "New quest! Let\'s go!" });',
+    };
+
+    const el = sanitizeSelectedElement({
+      tag: 'button',
+      id: 'startBtn',
+      classes: ['primary'],
+      selector: '#startBtn',
+      text: 'Play Now',
+      isMascot: false,
+      isCompanionKit: false,
+    });
+    assert.ok(el);
+    assert.equal(classifyTask({ prompt: 'what color is this?', selectedElement: el }, true, false), 'edit');
+
+    const elContext = formatSelectedElementContext(el, files);
+    assert.match(elContext, /SELECTED PREVIEW ELEMENT/);
+    assert.match(elContext, /#startBtn \{ background: #2563eb/);
+    assert.match(elContext, /getElementById\("startBtn"\)/);
+
+    const promptHits = findPromptMatchingLines('Change "New quest! Let\'s go!" to "Welcome!"', files);
+    assert.match(promptHits, /New quest! Let's go!/);
+    assert.match(promptHits, /script\.js/);
+
+    // Verify INSPECT_BRIDGE_SCRIPT compiles cleanly in V8 and strips cleanly on extractProjectFromHtml
+    const studioHtml = compileProjectToHtml(files, {
+      title: 'Inspect Test',
+      withConsoleBridge: true,
+    });
+    assert.match(studioHtml, /companion:inspect-mode/);
+    const runtimeScripts = Array.from(
+      studioHtml.matchAll(/<script data-companion-runtime="1">([\s\S]*?)<\/script>/g),
+      (m) => m[1]
+    );
+    const inspectCode = runtimeScripts.find((code) => code.includes('companion:inspect-mode'));
+    assert.ok(inspectCode);
+    assert.doesNotThrow(() => new vm.Script(inspectCode, { filename: 'inspectBridge.js' }));
+
+    const extracted = extractProjectFromHtml(studioHtml);
+    assert.doesNotMatch(extracted.js, /companion:inspect-mode/);
+    assert.match(extracted.js, /getElementById\("startBtn"\)/);
   });
 });

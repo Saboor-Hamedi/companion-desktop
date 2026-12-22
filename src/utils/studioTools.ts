@@ -135,6 +135,156 @@ function stripAccidentalLineNumbers(text: string): string {
   return lines.map((l) => l.replace(lineNumRe, '')).join('\n');
 }
 
+/** Normalizes a line for resilient matching (collapses whitespace, normalizes quotes & optional trailing semicolons). */
+function normalizeCodeLine(line: string): string {
+  return line
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/['"`]/g, '"')
+    .replace(/;\s*$/, '');
+}
+
+/**
+ * Matches non-empty normalized target lines against non-empty source lines,
+ * tolerating quote style, extra/missing blank lines, whitespace, and trailing semicolons.
+ * Returns [startIdx, endIdxExclusive] ONLY when a unique match exists.
+ */
+function findNormalizedLineBlock(
+  sourceLines: string[],
+  targetLines: string[]
+): [number, number] | null {
+  const normTarget = targetLines.map(normalizeCodeLine).filter(Boolean);
+  if (normTarget.length === 0) return null;
+
+  const nonEmptySource: Array<{ idx: number; norm: string }> = [];
+  for (let i = 0; i < sourceLines.length; i++) {
+    const norm = normalizeCodeLine(sourceLines[i]);
+    if (norm) nonEmptySource.push({ idx: i, norm });
+  }
+  if (nonEmptySource.length < normTarget.length) return null;
+
+  let found: [number, number] | null = null;
+  for (let i = 0; i <= nonEmptySource.length - normTarget.length; i++) {
+    let ok = true;
+    for (let j = 0; j < normTarget.length; j++) {
+      if (nonEmptySource[i + j].norm !== normTarget[j]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) {
+      if (found) return null;
+      found = [nonEmptySource[i].idx, nonEmptySource[i + normTarget.length - 1].idx + 1];
+    }
+  }
+  return found;
+}
+
+function tokenizeForSimilarity(text: string): Set<string> {
+  return new Set((text.toLowerCase().match(/[a-z0-9_#-]{2,}/g) || []).slice(0, 120));
+}
+
+function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0;
+  let shared = 0;
+  for (const tok of a) {
+    if (b.has(tok)) shared += 1;
+  }
+  return shared / (a.size + b.size - shared);
+}
+
+/**
+ * For multi-line searches (>= 3 non-empty lines), matches a unique span bounded
+ * by exact normalized opening & closing anchor lines when inner token similarity >= 0.72.
+ * Handles JS/CSS blocks ending in `}` by anchoring on the last 2 non-empty lines.
+ */
+function findAnchorBoundedBlock(
+  sourceLines: string[],
+  targetLines: string[]
+): [number, number] | null {
+  const normTarget = targetLines.map(normalizeCodeLine).filter(Boolean);
+  if (normTarget.length < 3) return null;
+  const firstAnchor = normTarget[0];
+  if (firstAnchor.length < 6) return null;
+
+  const lastAnchor = normTarget[normTarget.length - 1];
+  const useTwoLineEnd = lastAnchor.length < 4 && normTarget.length >= 4;
+  const prevEndAnchor = useTwoLineEnd ? normTarget[normTarget.length - 2] : '';
+  if (!useTwoLineEnd && lastAnchor.length < 4) return null;
+
+  const nonEmptySource: Array<{ idx: number; norm: string }> = [];
+  for (let i = 0; i < sourceLines.length; i++) {
+    const norm = normalizeCodeLine(sourceLines[i]);
+    if (norm) nonEmptySource.push({ idx: i, norm });
+  }
+
+  const targetTokens = tokenizeForSimilarity(normTarget.join(' '));
+  const maxSpan = normTarget.length + 6;
+  const minSpan = Math.max(3, normTarget.length - 4);
+  let found: [number, number] | null = null;
+
+  for (let i = 0; i < nonEmptySource.length; i++) {
+    if (nonEmptySource[i].norm !== firstAnchor) continue;
+    const endCap = Math.min(nonEmptySource.length - 1, i + maxSpan);
+    for (let j = i + minSpan - 1; j <= endCap; j++) {
+      if (nonEmptySource[j].norm !== lastAnchor) continue;
+      if (useTwoLineEnd && nonEmptySource[j - 1]?.norm !== prevEndAnchor) continue;
+      const candidateText = nonEmptySource
+        .slice(i, j + 1)
+        .map((x) => x.norm)
+        .join(' ');
+      const sim = jaccardSimilarity(targetTokens, tokenizeForSimilarity(candidateText));
+      if (sim >= 0.72) {
+        if (found) return null;
+        found = [nonEmptySource[i].idx, nonEmptySource[j].idx + 1];
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * Finds the closest verbatim snippet in `source` for a failed `<search>` block
+ * so the retry pass can copy exact lines from the real file.
+ */
+export function findClosestSnippetInFile(
+  source: string,
+  search: string,
+  radius = 4
+): { startLine: number; endLine: number; snippet: string } | null {
+  const normSource = source.replace(/\r\n/g, '\n');
+  const sourceLines = normSource.split('\n');
+  if (sourceLines.length === 0 || !search.trim()) return null;
+
+  const cleanSearch = stripAccidentalLineNumbers(search.replace(/\r\n/g, '\n'));
+  const searchTokens = tokenizeForSimilarity(cleanSearch);
+  if (searchTokens.size === 0) return null;
+
+  const searchNonEmpty = cleanSearch.split('\n').map(normalizeCodeLine).filter(Boolean);
+  const windowSize = Math.max(1, Math.min(sourceLines.length, searchNonEmpty.length + 2));
+
+  let bestScore = 0;
+  let bestStart = 0;
+  for (let i = 0; i <= Math.max(0, sourceLines.length - 1); i++) {
+    const slice = sourceLines.slice(i, i + windowSize).join('\n');
+    const score = jaccardSimilarity(searchTokens, tokenizeForSimilarity(slice));
+    if (score > bestScore) {
+      bestScore = score;
+      bestStart = i;
+    }
+  }
+  if (bestScore < 0.15) return null;
+
+  const startIdx = Math.max(0, bestStart - radius);
+  const endIdx = Math.min(sourceLines.length, bestStart + windowSize + radius);
+  return {
+    startLine: startIdx + 1,
+    endLine: endIdx,
+    snippet: sourceLines.slice(startIdx, endIdx).join('\n'),
+  };
+}
+
 /**
  * Performs a surgical replacement inside `source`.
  * Uses callback replacers (`() => replacement`) so `$&`, `$1`, or `$$` inside
@@ -157,42 +307,35 @@ function applySurgicalUpdate(
   }
   const sourceLines = normSource.split('\n');
   const targetLines = normTarget.split('\n');
-  const block = findTrimmedLineBlock(sourceLines, targetLines);
-  if (block) {
-    const [start, end] = block;
-    const replacementLines = normReplacement.split('\n');
-    const nextLines = [...sourceLines.slice(0, start), ...replacementLines, ...sourceLines.slice(end)];
-    return { next: nextLines.join('\n'), matched: true };
+  const replacementLines = normReplacement.split('\n');
+
+  const trimmedBlock = findTrimmedLineBlock(sourceLines, targetLines);
+  if (trimmedBlock) {
+    const [start, end] = trimmedBlock;
+    return {
+      next: [...sourceLines.slice(0, start), ...replacementLines, ...sourceLines.slice(end)].join('\n'),
+      matched: true,
+    };
   }
-  // Final fallback: collapse internal whitespace runs per line when matching a unique contiguous block
-  const collapse = (s: string) => s.trim().replace(/\s+/g, ' ');
-  const cleanTarget = targetLines.map(collapse).filter(Boolean);
-  if (cleanTarget.length > 0) {
-    let matchStart = -1;
-    let matchCount = 0;
-    for (let i = 0; i <= sourceLines.length - cleanTarget.length; i++) {
-      let ok = true;
-      for (let j = 0; j < cleanTarget.length; j++) {
-        if (collapse(sourceLines[i + j]) !== cleanTarget[j]) {
-          ok = false;
-          break;
-        }
-      }
-      if (ok) {
-        matchStart = i;
-        matchCount += 1;
-      }
-    }
-    if (matchCount === 1 && matchStart !== -1) {
-      const replacementLines = normReplacement.split('\n');
-      const nextLines = [
-        ...sourceLines.slice(0, matchStart),
-        ...replacementLines,
-        ...sourceLines.slice(matchStart + cleanTarget.length),
-      ];
-      return { next: nextLines.join('\n'), matched: true };
-    }
+
+  const normalizedBlock = findNormalizedLineBlock(sourceLines, targetLines);
+  if (normalizedBlock) {
+    const [start, end] = normalizedBlock;
+    return {
+      next: [...sourceLines.slice(0, start), ...replacementLines, ...sourceLines.slice(end)].join('\n'),
+      matched: true,
+    };
   }
+
+  const anchorBlock = findAnchorBoundedBlock(sourceLines, targetLines);
+  if (anchorBlock) {
+    const [start, end] = anchorBlock;
+    return {
+      next: [...sourceLines.slice(0, start), ...replacementLines, ...sourceLines.slice(end)].join('\n'),
+      matched: true,
+    };
+  }
+
   return { next: source, matched: false };
 }
 
@@ -218,15 +361,17 @@ function applySurgicalInsert(
   }
 
   const normSource = source.replace(/\r\n/g, '\n');
-  const normAnchor = (anchor || '').replace(/\r\n/g, '\n');
+  const normAnchor = stripAccidentalLineNumbers((anchor || '').replace(/\r\n/g, '\n'));
   if (!normAnchor) {
     return { next: source, ok: false, detail: `Missing anchor for "${position}" insert.` };
   }
   const idx = normSource.indexOf(normAnchor);
   if (idx === -1) {
-    // Fallback: line-trimmed block match so minor indentation drift never breaks insert
     const sourceLines = normSource.split('\n');
-    const block = findTrimmedLineBlock(sourceLines, normAnchor.split('\n'));
+    const anchorLines = normAnchor.split('\n');
+    const block =
+      findTrimmedLineBlock(sourceLines, anchorLines) ||
+      findNormalizedLineBlock(sourceLines, anchorLines);
     if (!block) {
       return { next: source, ok: false, detail: `Anchor not found for "${position}" insert.` };
     }

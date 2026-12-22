@@ -8,10 +8,14 @@
  */
 import {
   ADAB_MANNERS,
+  CAMBRIDGE_ENGLISH,
+  CAMBRIDGE_MATH,
+  CAMBRIDGE_SCIENCE,
   COMPANION_THEMES,
   DAILY_DUAS,
   FIVE_PILLARS,
   HIJAIYAH_LETTERS,
+  WORLD_GEOGRAPHY,
   WUDU_STEPS,
 } from './companionKitData.ts';
 
@@ -138,6 +142,10 @@ export function buildCompanionKitRuntimeScript(): string {
   const payload = JSON.stringify({
     themes: COMPANION_THEMES,
     data: {
+      english: CAMBRIDGE_ENGLISH,
+      science: CAMBRIDGE_SCIENCE,
+      math: CAMBRIDGE_MATH,
+      geography: WORLD_GEOGRAPHY,
       hijaiyah: HIJAIYAH_LETTERS,
       duas: DAILY_DUAS,
       wudu: WUDU_STEPS,
@@ -167,6 +175,7 @@ export function buildCompanionKitRuntimeScript(): string {
   function normTheme(name){
     var s=String(name||'mint-garden').trim().toLowerCase();
     if(KIT.themes[s])return s;
+    if(s.indexOf('slate')!==-1||s.indexOf('pro')!==-1||s.indexOf('cambridge')!==-1||s.indexOf('academic')!==-1||s.indexOf('minimal')!==-1)return 'slate-pro';
     if(s.indexOf('night')!==-1||s.indexOf('dark')!==-1||s.indexOf('lantern')!==-1)return 'lantern-night';
     if(s.indexOf('gold')!==-1||s.indexOf('desert')!==-1||s.indexOf('warm')!==-1)return 'desert-gold';
     if(s.indexOf('sky')!==-1||s.indexOf('blue')!==-1||s.indexOf('meadow')!==-1)return 'sky-meadow';
@@ -345,7 +354,7 @@ export function buildCompanionKitRuntimeScript(): string {
     opts=opts||{};
     if(opts.theme)applyTheme(opts.theme);
     var html=''
-      +mascotHtml(opts.mascot||'nuri',opts.mood||'wave',86)
+      +(opts.mascot===false?'':mascotHtml(opts.mascot||'nuri',opts.mood||'wave',86))
       +(opts.badge?'<div class="ck-modal-badge">'+esc(opts.badge)+'</div>':'')
       +'<h2 class="ck-modal-title">'+esc(opts.title||'Ready to Play?')+'</h2>'
       +(opts.subtitle?'<p class="ck-modal-sub">'+esc(opts.subtitle)+'</p>':'')
@@ -368,8 +377,8 @@ export function buildCompanionKitRuntimeScript(): string {
     if(opts.bestScore!=null)scoreParts.push('<span>Best: '+esc(opts.bestScore)+'</span>');
     var scoreBar=scoreParts.length?'<div class="ck-modal-score">'+scoreParts.join('<span>·</span>')+'</div>':'';
     var html=''
-      +mascotHtml(opts.mascot||'rafi',won?'celebrate':'encourage',86)
-      +'<h2 class="ck-modal-title">'+esc(opts.title||(won?'MashaAllah! Great Job!':'Good Try!'))+'</h2>'
+      +(opts.mascot===false?'':mascotHtml(opts.mascot||'rafi',won?'celebrate':'encourage',86))
+      +'<h2 class="ck-modal-title">'+esc(opts.title||(won?'Great Job!':'Good Try!'))+'</h2>'
       +starRow
       +(opts.subtitle?'<p class="ck-modal-sub">'+esc(opts.subtitle)+'</p>':'')
       +scoreBar
@@ -466,7 +475,7 @@ export function buildCompanionKitRuntimeScript(): string {
     return handle;
   }
 
-  // 4. Data Helpers
+  // 4. Data Helpers & Verified Math Quiz Generator
   function shuffle(arr){
     var copy=Array.isArray(arr)?arr.slice():[];
     for(var i=copy.length-1;i>0;i--){
@@ -478,6 +487,44 @@ export function buildCompanionKitRuntimeScript(): string {
   function pickRandom(arr,count){
     var s=shuffle(arr);
     return count==null?s[0]:s.slice(0,Math.max(0,count));
+  }
+  function makeMathQuiz(opts){
+    opts=opts||{};
+    var count=Math.min(30,Math.max(1,Number(opts.count)||8));
+    var stage=Math.min(8,Math.max(1,Number(opts.stage)||3));
+    var topic=String(opts.topic||'mixed').toLowerCase();
+    var out=[];
+    var ops=topic==='add'?['+']:topic==='sub'?['-']:topic==='multiply'||topic==='mul'?['x']:topic==='divide'||topic==='div'?['/']:stage<=2?['+','-']:['+','-','x','/'];
+    for(var i=0;i<count;i++){
+      var op=ops[i%ops.length];
+      var a=0,b=0,ans=0,prompt='',hint='';
+      if(op==='+'){
+        var maxA=stage<=2?15:stage<=4?50:120;
+        a=2+Math.floor(Math.random()*maxA);b=2+Math.floor(Math.random()*maxA);ans=a+b;
+        prompt=a+' + '+b+' = ?';hint='Add the tens and ones carefully.';
+      }else if(op==='-'){
+        var maxS=stage<=2?20:stage<=4?60:140;
+        a=5+Math.floor(Math.random()*maxS);b=1+Math.floor(Math.random()*a);ans=a-b;
+        prompt=a+' − '+b+' = ?';hint='Count back or subtract step by step.';
+      }else if(op==='x'){
+        var maxM=stage<=3?9:12;
+        a=2+Math.floor(Math.random()*(maxM-1));b=2+Math.floor(Math.random()*(maxM-1));ans=a*b;
+        prompt=a+' × '+b+' = ?';hint='Think of '+a+' groups of '+b+'.';
+      }else{
+        var maxD=stage<=4?10:12;
+        b=2+Math.floor(Math.random()*(maxD-1));ans=2+Math.floor(Math.random()*(maxD-1));a=b*ans;
+        prompt=a+' ÷ '+b+' = ?';hint='Ask: '+b+' times what equals '+a+'?';
+      }
+      var set=[ans];
+      var guard=0;
+      while(set.length<4&&guard++<30){
+        var delta=(Math.floor(Math.random()*7)-3)||1;
+        var cand=Math.max(0,ans+delta*(op==='x'&&Math.random()<0.4?b:1));
+        if(set.indexOf(cand)===-1)set.push(cand);
+      }
+      out.push({prompt:prompt,answer:ans,choices:shuffle(set),hint:hint,stage:stage});
+    }
+    return out;
   }
 
   // 5. Canvas, Fixed Loop, Touch Controls & Progress Persistence
@@ -608,6 +655,11 @@ export function buildCompanionKitRuntimeScript(): string {
       toggleMute:function(){muted=!muted;syncHudMute();return muted;}
     },
     data:{
+      english:function(){return clone(KIT.data.english);},
+      science:function(){return clone(KIT.data.science);},
+      math:function(){return clone(KIT.data.math);},
+      geography:function(){return clone(KIT.data.geography);},
+      makeMathQuiz:makeMathQuiz,
       hijaiyah:function(){return clone(KIT.data.hijaiyah);},
       duas:function(){return clone(KIT.data.duas);},
       wudu:function(){return clone(KIT.data.wudu);},

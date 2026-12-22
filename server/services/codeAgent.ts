@@ -19,9 +19,11 @@ import {
 } from '../../src/utils/studioDiagnostics.ts';
 import {
   applyStudioToolCalls,
+  findClosestSnippetInFile,
   type StudioToolExecutionLog,
   type StudioToolFile,
 } from '../../src/utils/studioTools.ts';
+import { formatSelectedElementContext } from './editContextHelper.ts';
 import { extractProjectFromHtml } from '../../src/utils/codeCompiler.ts';
 import {
   EMBEDDED_SCRIPT_TAG_RE,
@@ -111,6 +113,8 @@ export async function streamCodeStudioAgent(
   let lastFinishReason = '';
   let totalUsage: CodeAgentUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
 
+  const fileBeforeWrite: Partial<Record<StudioToolFile, string>> = {};
+
   const parser = new CodeStreamParser({
     onTitle: (t) => {
       suggestedTitle = t.replace(SURROUNDING_QUOTES_RE, '').trim();
@@ -136,6 +140,7 @@ export async function streamCodeStudioAgent(
       onEvent({ type: 'text_delta', delta });
     },
     onFileStart: (file) => {
+      fileBeforeWrite[file] = workingFiles[file];
       onEvent({ type: 'tool_start', tool: 'create_file', file, label: `Writing ${FILE_LABEL[file]}…` });
     },
     onFileProgress: (file, contentSoFar) => {
@@ -162,7 +167,8 @@ export async function streamCodeStudioAgent(
         });
         return;
       }
-      const prev = baseFiles[file];
+      const prev = fileBeforeWrite[file] ?? baseFiles[file];
+      delete fileBeforeWrite[file];
       const cleaned = file === 'html' ? cleanInjectedHtmlTags(content) : content.trim();
       workingFiles = { ...workingFiles, [file]: cleaned };
       const detail = `write ${FILE_LABEL[file]} (${cleaned ? cleaned.split('\n').length : 0} lines)`;
@@ -311,27 +317,43 @@ export async function streamCodeStudioAgent(
     `[code-agent] model=${activeModel} kind=${kind} maxOut=${maxBudget} finish=${lastFinishReason || 'ok'} in=${totalUsage.inputTokens} out=${totalUsage.outputTokens}`
   );
 
-  // Automatic surgical retry if any <edit> block failed to match target lines
+  // Automatic surgical retry with exact closest-line hints if any <edit> block failed
   if (failedEdits.length > 0 && !abortSignal?.aborted) {
     const affectedFiles = Array.from(new Set(failedEdits.map((e) => e.file)));
-    onEvent({ type: 'status', label: 'Retrying surgical edit…' });
+    const preRetrySnapshot: StudioProjectFiles = { ...workingFiles };
+    onEvent({ type: 'status', label: 'Retrying edit with exact file lines…' });
     const retryCountBefore = failedEdits.length;
     try {
+      const failedDescriptions = failedEdits.map((fe, idx) => {
+        const closest = findClosestSnippetInFile(workingFiles[fe.file], fe.search, 5);
+        return [
+          `Failed edit #${idx + 1} (${FILE_LABEL[fe.file]}):`,
+          `Attempted search:\n${fe.search.slice(0, 800)}`,
+          closest
+            ? `CLOSEST ACTUAL LINES in ${FILE_LABEL[fe.file]} (lines ${closest.startLine}-${closest.endLine}):\n${closest.snippet}`
+            : '',
+          `Intended replacement:\n${fe.replace.slice(0, 1400)}`,
+        ]
+          .filter(Boolean)
+          .join('\n');
+      });
+
       const retryPrompt = [
-        'One or more surgical <edit> blocks did not match the exact text in the current file(s).',
-        'Re-emit corrected `<edit file="html|css|js"><search>exact verbatim lines</search><replace>updated lines</replace></edit>` blocks copied verbatim from the current file below (OR emit `<file name="html|css|js">full updated file</file>` if many lines changed):',
+        `Original user request: ${params.prompt}`,
+        params.selectedElement ? formatSelectedElementContext(params.selectedElement, workingFiles) : '',
+        'One or more `<edit>` blocks did not match the exact text in the file(s).',
+        'Apply the intended update NOW. Prefer emitting the complete updated `<file name="html|css|js">...</file>` for any affected file so it is guaranteed to apply cleanly, OR emit exact `<edit file="html|css|js"><search>exact verbatim lines copied below</search><replace>updated lines</replace></edit>` blocks.',
         '',
-        ...failedEdits.map(
-          (fe, idx) =>
-            `Failed edit #${idx + 1} (${FILE_LABEL[fe.file]}):\nAttempted search:\n${fe.search.slice(0, 800)}\nIntended replacement:\n${fe.replace.slice(0, 1400)}`
-        ),
+        ...failedDescriptions,
         '',
         ...affectedFiles.map(
           (f) => `--- ${FILE_LABEL[f]} (${workingFiles[f].split('\n').length} lines) ---\n${workingFiles[f].slice(0, 48000)}`
         ),
-      ].join('\n\n');
+      ]
+        .filter(Boolean)
+        .join('\n\n');
       await runPass(
-        'Emit ONLY exact `<edit file="html|css|js"><search>exact verbatim lines</search><replace>updated lines</replace></edit>` blocks (no line numbers) or `<file name="html|css|js">...</file>`. Do NOT chat.',
+        'Emit ONLY `<file name="html|css|js">complete updated file</file>` OR exact `<edit file="html|css|js"><search>exact verbatim lines</search><replace>updated lines</replace></edit>` blocks (no line numbers). Zero prose outside XML tags.',
         [{ role: 'user', content: retryPrompt }],
         Math.min(maxBudget, 12288),
         0.05
@@ -342,6 +364,35 @@ export async function streamCodeStudioAgent(
     }
     if (failedEdits.length > retryCountBefore) {
       failedEdits.splice(retryCountBefore);
+    }
+
+    // If any affected file STILL did not change after retry, run a clean full-file emit pass
+    const stillUnchanged = affectedFiles.filter((f) => workingFiles[f] === preRetrySnapshot[f]);
+    if (stillUnchanged.length > 0 && !abortSignal?.aborted) {
+      onEvent({ type: 'status', label: 'Rewriting target file cleanly…' });
+      try {
+        const fullRewritePrompt = [
+          `User request: ${params.prompt}`,
+          params.selectedElement ? formatSelectedElementContext(params.selectedElement, workingFiles) : '',
+          `Previous surgical patches failed for: ${stillUnchanged.map((f) => FILE_LABEL[f]).join(', ')}.`,
+          'Output the COMPLETE updated file(s) using ONLY `<file name="html|css|js">...</file>` tags, preserving all existing working code while applying the exact requested change.',
+          '',
+          ...stillUnchanged.map(
+            (f) => `--- CURRENT ${FILE_LABEL[f]} ---\n${workingFiles[f].slice(0, 42000)}`
+          ),
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+        await runPass(
+          'Emit ONLY complete `<file name="html|css|js">...</file>` XML tags with the requested edit applied. Preserve all untouched code. Zero prose.',
+          [{ role: 'user', content: fullRewritePrompt }],
+          Math.min(maxBudget, 12288),
+          0.08
+        );
+        parser.finish();
+      } catch {
+        // Non-fatal
+      }
     }
   }
 
@@ -360,6 +411,7 @@ export async function streamCodeStudioAgent(
     kind !== 'chat' &&
     !abortSignal?.aborted &&
     (claimedEditInProse ||
+      Boolean(params.selectedElement) ||
       kind === 'build' ||
       params.mode === 'edit' ||
       params.mode === 'debug' ||
@@ -388,16 +440,19 @@ export async function streamCodeStudioAgent(
             .join('\n')
         : [
             `User request: ${params.prompt}`,
+            params.selectedElement ? formatSelectedElementContext(params.selectedElement, workingFiles) : '',
             '',
-            'You responded in text without emitting `<edit>` or `<file>` XML tags, so ZERO files were updated.',
-            'Apply the requested change NOW using exact `<edit file="html|css|js"><search>exact verbatim lines</search><replace>updated lines</replace></edit>` blocks (or `<file name="html|css|js">...</file>` if creating a new/empty file). Emit ONLY XML tags.',
+            'You responded without applying any file edits, so ZERO files were updated.',
+            'Apply the requested change NOW using `<file name="html|css|js">complete updated file</file>` (recommended for reliability) OR exact `<edit file="html|css|js"><search>exact verbatim lines</search><replace>updated lines</replace></edit>` blocks. Emit ONLY XML tags.',
             '',
             fileBlocks,
-          ].join('\n');
+          ]
+            .filter(Boolean)
+            .join('\n');
       await runPass(
         isBuildRecovery
           ? buildSystemPrompt('build', false)
-          : 'Emit ONLY `<edit file="html|css|js"><search>...</search><replace>...</replace></edit>` or `<file name="html|css|js">...</file>` XML blocks. Zero prose outside XML tags.',
+          : 'Emit ONLY `<file name="html|css|js">...</file>` or `<edit file="html|css|js"><search>...</search><replace>...</replace></edit>` XML blocks. Zero prose outside XML tags.',
         [{ role: 'user', content: applyPrompt }],
         isBuildRecovery ? maxBudget : Math.min(maxBudget, 12288),
         isBuildRecovery ? 0.2 : 0.08

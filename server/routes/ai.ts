@@ -17,6 +17,7 @@ import {
   type CodeAgentRequest,
   type RagPostContext,
 } from '../services/ai.ts';
+import { sanitizeSelectedElement } from '../services/editContextHelper.ts';
 import { createRateLimiter } from '../services/rateLimit.ts';
 import { requirePermission } from '../services/rbac.ts';
 import { requireAuth } from '../services/session.ts';
@@ -323,6 +324,7 @@ function parseCodeAgentBody(body: Record<string, unknown> | undefined): CodeAgen
           content: typeof rawPostCtx.content === 'string' ? rawPostCtx.content : '',
         }
       : undefined;
+  const selectedElement = sanitizeSelectedElement(body?.selectedElement);
   const model = parseExplicitDeepSeekModel(body?.model);
   return {
     prompt,
@@ -336,6 +338,7 @@ function parseCodeAgentBody(body: Record<string, unknown> | undefined): CodeAgen
     model,
     history,
     postContext,
+    selectedElement,
   };
 }
 

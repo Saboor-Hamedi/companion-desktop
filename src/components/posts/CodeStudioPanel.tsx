@@ -8,10 +8,10 @@
  * Modularization rule: keep every source file strictly <= 700 lines.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, MousePointerClick, X } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext.tsx';
 import { api } from '../../services/api.ts';
-import type { ProductType, StudioProjectFiles } from '../../types/index.ts';
+import type { ProductType, SelectedPreviewElement, StudioProjectFiles } from '../../types/index.ts';
 import {
   compileProjectToHtml,
   extractProjectFromHtml,
@@ -113,6 +113,8 @@ export function CodeStudioPanel({
   const [dirtySinceRun, setDirtySinceRun] = useState(false);
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [fullscreenPlay, setFullscreenPlay] = useState(false);
+  const [inspectMode, setInspectMode] = useState(false);
+  const [selectedElement, setSelectedElement] = useState<SelectedPreviewElement | null>(null);
   const [consoleEntries, setConsoleEntries] = useState<StudioConsoleEntry[]>([]);
   const [telemetry, setTelemetry] = useState<EngineTelemetryState>(INITIAL_TELEMETRY);
   const [diagnostics, setDiagnostics] = useState<StudioDiagnostic[]>([]);
@@ -268,12 +270,44 @@ export function CodeStudioPanel({
       });
       setConsoleEntries([]);
       setTelemetry(INITIAL_TELEMETRY);
+      setInspectMode(false);
       replacePreviewBlob(doc);
       setRunNonce((n) => n + 1);
       setDirtySinceRun(false);
     },
     [replacePreviewBlob, title]
   );
+
+  /** Syncs preview visual Edit mode (element picker) to the sandboxed preview iframe. */
+  const postInspectMode = useCallback((enabled: boolean) => {
+    try {
+      frameRef.current?.contentWindow?.postMessage(
+        { type: 'companion:inspect-mode', enabled },
+        '*'
+      );
+    } catch {
+      // ignore if iframe not mounted yet
+    }
+  }, []);
+
+  useEffect(() => {
+    postInspectMode(inspectMode);
+  }, [inspectMode, postInspectMode]);
+
+  useEffect(() => {
+    if (!inspectMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setInspectMode(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [inspectMode]);
+
+  useEffect(() => {
+    if (fullscreenPlay && inspectMode) setInspectMode(false);
+  }, [fullscreenPlay, inspectMode]);
 
   /** Converts console error entries into rich structured error payloads for the Agent. */
   const toStructuredRuntimeErrors = useCallback(
@@ -314,14 +348,22 @@ export function CodeStudioPanel({
       }
       autoHealStateRef.current.armed = false;
 
-      if (!overridePrompt) setAiPrompt('');
+      const targetElement = !overridePrompt ? selectedElement : null;
+      if (!overridePrompt) {
+        setAiPrompt('');
+        if (selectedElement) setSelectedElement(null);
+      }
+      if (inspectMode) setInspectMode(false);
       setAiGenerating(true);
       setAiStepLabel(opts?.mode === 'debug' ? 'Diagnosing errors…' : 'Thinking…');
 
+      const displayPrompt = targetElement
+        ? `[\`${targetElement.selector}\`] ${promptText}`
+        : promptText;
       const assistantId = `a-${Date.now()}`;
       setMessages((prev) => [
         ...prev.map((m) => ({ ...m, canRevert: false })),
-        { id: `u-${Date.now()}`, role: 'user', text: promptText },
+        { id: `u-${Date.now()}`, role: 'user', text: displayPrompt },
         { id: assistantId, role: 'assistant', text: '', tools: [] },
       ]);
 
@@ -388,13 +430,14 @@ export function CodeStudioPanel({
             runtimeErrors: currentStructuredErrors.map((e) => e.message),
             structuredErrors: currentStructuredErrors.length > 0 ? currentStructuredErrors : undefined,
             diagnostics: currentDiags.length > 0 ? currentDiags : undefined,
-            mode: opts?.mode || agentMode,
+            mode: opts?.mode || (targetElement && agentMode === 'auto' ? 'edit' : agentMode),
             model: preferences.aiModel,
             history: historyPayload,
             postContext:
               title.trim() || postBody?.trim()
                 ? { title: title.trim(), content: (postBody || '').slice(0, 12000) }
                 : undefined,
+            selectedElement: targetElement || undefined,
           },
           (ev) => {
             if (ev.type === 'status' && ev.label) {
@@ -581,6 +624,7 @@ export function CodeStudioPanel({
       aiPrompt,
       autoFixEnabled,
       handleRunPreview,
+      inspectMode,
       messages,
       onChangeFiles,
       onSuggestTitle,
@@ -588,6 +632,7 @@ export function CodeStudioPanel({
       preferences.aiModel,
       productType,
       pushUndoSnapshot,
+      selectedElement,
       title,
       toStructuredRuntimeErrors,
     ]
@@ -617,8 +662,21 @@ export function CodeStudioPanel({
         crashed?: boolean;
         running?: boolean;
         dataUrl?: string;
+        element?: SelectedPreviewElement;
       } | null;
       if (!msg?.type) return;
+
+      if (msg.type === 'companion:element-selected' && msg.element && typeof msg.element.selector === 'string') {
+        setSelectedElement(msg.element);
+        setInspectMode(false);
+        if (canUseAi) setAgentOpen(true);
+        return;
+      }
+
+      if (msg.type === 'companion:inspect-cancel') {
+        setInspectMode(false);
+        return;
+      }
 
       if (msg.type === 'companion:studio-console-clear') {
         setConsoleEntries([]);
@@ -972,6 +1030,8 @@ export function CodeStudioPanel({
                   replacePreviewBlob('');
                   setConsoleEntries([]);
                   setTelemetry(INITIAL_TELEMETRY);
+                  setInspectMode(false);
+                  setSelectedElement(null);
                   setDirtySinceRun(false);
                 }}
                 onRunShortcut={() => handleRunPreview()}
@@ -1026,6 +1086,9 @@ export function CodeStudioPanel({
                 onReopenCode={layout === 'preview' ? () => setLayout('split') : undefined}
                 onReopenAgent={canUseAi && !agentOpen ? () => setAgentOpen(true) : undefined}
                 isResizing={resizingMode !== null}
+                inspectMode={inspectMode}
+                onToggleInspectMode={() => setInspectMode((v) => !v)}
+                onFrameLoad={() => postInspectMode(inspectMode)}
               />
             </div>
           )}
@@ -1071,7 +1134,9 @@ export function CodeStudioPanel({
             messages={messages}
             prompt={aiPrompt}
             placeholder={
-              hasCode
+              selectedElement
+                ? `Describe how to edit ${selectedElement.selector}…`
+                : hasCode
                 ? 'Ask to debug errors, tweak gameplay, or edit code…'
                 : 'Describe a game, simulation, or interactive app…'
             }
@@ -1136,25 +1201,75 @@ export function CodeStudioPanel({
             }}
             quickCommands={CODE_QUICK_COMMANDS}
             footerTop={
-              totalFixableErrors > 0 ? (
-                <button
-                  type="button"
-                  disabled={aiGenerating}
-                  onClick={handleFixAllErrors}
-                  className="flex w-full cursor-pointer items-center justify-between px-2.5 py-1.5 text-[11px] font-medium transition-opacity hover:opacity-85 disabled:opacity-50"
-                  style={{
-                    backgroundColor: 'var(--tint-rose-bg)',
-                    color: 'var(--tint-rose-fg)',
-                  }}
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <AlertTriangle className="h-3 w-3 shrink-0" />
-                    <span className="tabular-nums">
-                      {totalFixableErrors} active error{totalFixableErrors > 1 ? 's' : ''}
-                    </span>
-                  </span>
-                  <span className="font-semibold">Analyze &amp; Fix</span>
-                </button>
+              selectedElement || totalFixableErrors > 0 ? (
+                <div className="flex flex-col divide-y" style={{ borderColor: 'var(--border-hairline)' }}>
+                  {selectedElement && (
+                    <div
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px]"
+                      style={{
+                        backgroundColor: 'var(--bg-muted)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <MousePointerClick
+                          className="h-3 w-3 shrink-0"
+                          style={{ color: 'var(--accent-brand)' }}
+                        />
+                        <span className="shrink-0 font-medium" style={{ color: 'var(--text-secondary)' }}>
+                          Target
+                        </span>
+                        <code
+                          className="truncate font-mono text-[10.5px] font-semibold"
+                          style={{ color: 'var(--accent-brand)' }}
+                          title={selectedElement.selector}
+                        >
+                          {selectedElement.selector}
+                        </code>
+                        {selectedElement.text && (
+                          <span
+                            className="truncate text-[10.5px]"
+                            style={{ color: 'var(--text-tertiary)' }}
+                            title={selectedElement.text}
+                          >
+                            “{selectedElement.text.slice(0, 32)}
+                            {selectedElement.text.length > 32 ? '…' : ''}”
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedElement(null)}
+                        aria-label="Clear selected element"
+                        title="Clear selected element"
+                        className="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded transition-colors hover:bg-[var(--bg-surface)]"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  )}
+                  {totalFixableErrors > 0 && (
+                    <button
+                      type="button"
+                      disabled={aiGenerating}
+                      onClick={handleFixAllErrors}
+                      className="flex w-full cursor-pointer items-center justify-between px-2.5 py-1.5 text-[11px] font-medium transition-opacity hover:opacity-85 disabled:opacity-50"
+                      style={{
+                        backgroundColor: 'var(--tint-rose-bg)',
+                        color: 'var(--tint-rose-fg)',
+                      }}
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <AlertTriangle className="h-3 w-3 shrink-0" />
+                        <span className="tabular-nums">
+                          {totalFixableErrors} active error{totalFixableErrors > 1 ? 's' : ''}
+                        </span>
+                      </span>
+                      <span className="font-semibold">Analyze &amp; Fix</span>
+                    </button>
+                  )}
+                </div>
               ) : undefined
             }
             onChangePrompt={setAiPrompt}

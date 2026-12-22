@@ -11,7 +11,8 @@ export type CompanionThemeId =
   | 'lantern-night'
   | 'desert-gold'
   | 'sky-meadow'
-  | 'paper-study';
+  | 'paper-study'
+  | 'slate-pro';
 
 export interface CompanionThemeTokens {
   id: CompanionThemeId;
@@ -122,6 +123,24 @@ export const COMPANION_THEMES: Record<CompanionThemeId, CompanionThemeTokens> = 
     warn: '#d97706',
     danger: '#dc2626',
     shadow: '0 12px 30px rgba(28, 25, 23, 0.08)',
+  },
+  'slate-pro': {
+    id: 'slate-pro',
+    label: 'Slate Pro',
+    bg: '#f8fafc',
+    bgGrad: 'linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%)',
+    surface: '#ffffff',
+    surfaceSoft: 'rgba(15, 23, 42, 0.04)',
+    border: 'rgba(15, 23, 42, 0.12)',
+    text: '#0f172a',
+    muted: '#475569',
+    accent: '#2563eb',
+    accent2: '#0f9d8a',
+    accentInk: '#ffffff',
+    success: '#059669',
+    warn: '#d97706',
+    danger: '#dc2626',
+    shadow: '0 10px 28px rgba(15, 23, 42, 0.08)',
   },
 };
 
@@ -286,3 +305,89 @@ export const ADAB_MANNERS: readonly AdabItem[] = [
   { id: 'subhanallah', title: 'Notice Nature’s Wonder', phrase: 'SubhanAllah', arabic: 'سُبْحَانَ اللَّهِ', when: 'When amazed by stars, trees, animals, or creation.' },
   { id: 'kindness', title: 'Speak Gently', phrase: 'Smile & Be Kind', arabic: 'الْكَلِمَةُ الطَّيِّبَةُ', when: 'A kind word and a warm smile are charity.' },
 ] as const;
+
+export interface CambridgeEnglishItem {
+  word: string;
+  pos: 'noun' | 'verb' | 'adjective' | 'adverb';
+  stage: number;
+  meaning: string;
+  synonym: string;
+  example: string;
+}
+
+/** Verified Cambridge Primary & Lower Secondary English vocabulary & grammar items. */
+export const CAMBRIDGE_ENGLISH: readonly CambridgeEnglishItem[] = [
+  { word: 'curious', pos: 'adjective', stage: 3, meaning: 'Eager to learn or know more about something.', synonym: 'inquisitive', example: 'The curious student tested how plants grow in shade.' },
+  { word: 'observe', pos: 'verb', stage: 3, meaning: 'Watch carefully to notice details or changes.', synonym: 'examine', example: 'Observe the thermometer every two minutes.' },
+  { word: 'ancient', pos: 'adjective', stage: 4, meaning: 'Belonging to the very distant past.', synonym: 'historic', example: 'Archaeologists studied an ancient stone map.' },
+  { word: 'predict', pos: 'verb', stage: 4, meaning: 'Say what you think will happen next using clues.', synonym: 'forecast', example: 'Can you predict which magnet is stronger?' },
+  { word: 'vivid', pos: 'adjective', stage: 5, meaning: 'Producing bright, clear images in the mind.', synonym: 'bright', example: 'She used vivid adjectives to describe the storm.' },
+  { word: 'contrast', pos: 'verb', stage: 5, meaning: 'Compare two things to show how they are different.', synonym: 'differentiate', example: 'Contrast the life cycle of a frog and a butterfly.' },
+  { word: 'persuade', pos: 'verb', stage: 6, meaning: 'Convince someone to agree using strong reasons.', synonym: 'convince', example: 'Use evidence to persuade readers to recycle.' },
+  { word: 'resilient', pos: 'adjective', stage: 6, meaning: 'Able to recover quickly from difficulties.', synonym: 'adaptable', example: 'Desert plants are resilient in dry heat.' },
+  { word: 'analyze', pos: 'verb', stage: 7, meaning: 'Break information into parts to understand it deeply.', synonym: 'evaluate', example: 'Analyze the bar chart before writing your conclusion.' },
+  { word: 'coherent', pos: 'adjective', stage: 7, meaning: 'Clear, logical, and well connected.', synonym: 'logical', example: 'Each paragraph builds a coherent argument.' },
+] as const;
+
+export interface CambridgeScienceItem {
+  topic: string;
+  stage: number;
+  term: string;
+  fact: string;
+  question: string;
+  answer: string;
+}
+
+/** Verified Cambridge Primary & Lower Secondary Science concepts. */
+export const CAMBRIDGE_SCIENCE: readonly CambridgeScienceItem[] = [
+  { topic: 'Plants', stage: 3, term: 'Photosynthesis', fact: 'Green leaves use sunlight, water, and carbon dioxide to make food.', question: 'What gas do plants take in during photosynthesis?', answer: 'Carbon dioxide' },
+  { topic: 'Matter', stage: 4, term: 'Evaporation', fact: 'Liquid water turns into water vapour when heated.', question: 'What process changes liquid water into water vapour?', answer: 'Evaporation' },
+  { topic: 'Matter', stage: 4, term: 'Condensation', fact: 'Water vapour cools down and turns back into liquid droplets.', question: 'What forms water droplets on the outside of a cold glass?', answer: 'Condensation' },
+  { topic: 'Forces', stage: 5, term: 'Friction', fact: 'Friction is a contact force that slows moving surfaces sliding past each other.', question: 'Which force slows down a bicycle when you squeeze the brakes?', answer: 'Friction' },
+  { topic: 'Space', stage: 5, term: 'Orbit', fact: 'Earth takes about 365.25 days to complete one orbit around the Sun.', question: 'How long does Earth take to orbit the Sun once?', answer: 'About 365 days (1 year)' },
+  { topic: 'Electricity', stage: 6, term: 'Conductor', fact: 'Materials like copper and iron let electric current flow easily.', question: 'Why are electrical wires usually made of copper?', answer: 'Copper is a good electrical conductor' },
+  { topic: 'Human Body', stage: 6, term: 'Circulatory System', fact: 'The heart pumps blood carrying oxygen and nutrients through blood vessels.', question: 'Which organ pumps blood around the human body?', answer: 'The heart' },
+  { topic: 'Ecosystems', stage: 7, term: 'Producer', fact: 'Plants and algae are producers that start every food chain using sunlight.', question: 'What role do green plants play at the start of a food chain?', answer: 'Producers' },
+  { topic: 'Light', stage: 7, term: 'Refraction', fact: 'Light bends when it passes from air into water or glass at an angle.', question: 'Why does a straw look bent inside a glass of water?', answer: 'Refraction of light' },
+  { topic: 'Chemistry', stage: 8, term: 'Atom', fact: 'Every element is made of tiny particles called atoms.', question: 'What is the basic building block of an element?', answer: 'An atom' },
+] as const;
+
+export interface CambridgeMathConcept {
+  topic: string;
+  stage: number;
+  title: string;
+  formula: string;
+  example: string;
+}
+
+/** Verified Cambridge Math formulas and concepts for lessons, flashcards, and quizzes. */
+export const CAMBRIDGE_MATH: readonly CambridgeMathConcept[] = [
+  { topic: 'Geometry', stage: 4, title: 'Perimeter of a Rectangle', formula: 'P = 2 × (length + width)', example: 'A 6 cm by 4 cm rectangle has perimeter 20 cm.' },
+  { topic: 'Geometry', stage: 4, title: 'Area of a Rectangle', formula: 'A = length × width', example: 'A 6 cm by 4 cm rectangle has area 24 cm².' },
+  { topic: 'Geometry', stage: 5, title: 'Area of a Triangle', formula: 'A = ½ × base × height', example: 'Base 8 cm and height 5 cm gives area 20 cm².' },
+  { topic: 'Angles', stage: 5, title: 'Angles in a Triangle', formula: 'a + b + c = 180°', example: 'If two angles are 60° and 70°, the third is 50°.' },
+  { topic: 'Fractions', stage: 5, title: 'Percentage Conversion', formula: 'Percent = (part ÷ whole) × 100%', example: '3/4 = 0.75 = 75%.' },
+  { topic: 'Data', stage: 6, title: 'Mean (Average)', formula: 'Mean = sum of values ÷ number of values', example: 'Mean of 4, 6, 8 is 18 ÷ 3 = 6.' },
+  { topic: 'Speed', stage: 7, title: 'Distance, Speed & Time', formula: 'Speed = Distance ÷ Time', example: '120 km in 2 hours equals 60 km/h.' },
+  { topic: 'Algebra', stage: 7, title: 'Linear Expression', formula: 'y = mx + c', example: 'When m = 2, c = 3, x = 4, then y = 11.' },
+] as const;
+
+export interface GeographyItem {
+  name: string;
+  category: 'continent' | 'ocean' | 'capital' | 'landmark';
+  region: string;
+  fact: string;
+}
+
+/** Verified World Geography facts for quizzes, map games, and lessons. */
+export const WORLD_GEOGRAPHY: readonly GeographyItem[] = [
+  { name: 'Asia', category: 'continent', region: 'Eastern Hemisphere', fact: 'The largest continent by both land area and population.' },
+  { name: 'Africa', category: 'continent', region: 'Eastern Hemisphere', fact: 'Home to the Sahara Desert and the Nile River.' },
+  { name: 'Pacific Ocean', category: 'ocean', region: 'Global', fact: 'The largest and deepest ocean on Earth.' },
+  { name: 'London', category: 'capital', region: 'Europe', fact: 'Capital of the United Kingdom on the River Thames.' },
+  { name: 'Tokyo', category: 'capital', region: 'Asia', fact: 'Capital of Japan and one of the world’s largest cities.' },
+  { name: 'Cairo', category: 'capital', region: 'Africa', fact: 'Capital of Egypt located near the Nile Delta and Giza Pyramids.' },
+  { name: 'Kuala Lumpur', category: 'capital', region: 'Asia', fact: 'Capital of Malaysia, known for the Petronas Twin Towers.' },
+  { name: 'Amazon Rainforest', category: 'landmark', region: 'South America', fact: 'The world’s largest tropical rainforest, rich in biodiversity.' },
+] as const;
+

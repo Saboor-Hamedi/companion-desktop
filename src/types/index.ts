@@ -71,6 +71,20 @@ export interface StudioProjectFiles {
   js: string;
 }
 
+export interface SelectedPreviewElement {
+  tag: string;
+  id?: string;
+  classes?: string[];
+  selector: string;
+  parentSelector?: string;
+  text?: string;
+  outerHtml?: string;
+  styles?: Record<string, string>;
+  isCompanionKit?: boolean;
+  isMascot?: boolean;
+  canvasCoords?: { x: number; y: number; width: number; height: number };
+}
+
 export interface ProductMetadata {
   /** Lesson packs: id of the interactive curriculum lesson to launch. */
   lessonId?: string;
