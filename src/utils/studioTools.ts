@@ -59,12 +59,20 @@ const FILE_DISPLAY_NAME: Record<StudioToolFile, string> = {
 /** Normalizes any filename alias (`index.html`, `styles.css`, `script.js`, etc.) to a StudioToolFile key. */
 export function normalizeStudioFileKey(raw: unknown): StudioToolFile | null {
   const s = String(raw || '').trim().toLowerCase();
-  if (s === 'html' || s === 'htm' || s === 'index.html' || s.endsWith('.html') || s.endsWith('.htm')) {
+  if (
+    s === 'html' ||
+    s === 'html5' ||
+    s === 'htm' ||
+    s === 'index.html' ||
+    s.endsWith('.html') ||
+    s.endsWith('.htm')
+  ) {
     return 'html';
   }
   if (s === 'css' || s === 'styles.css' || s === 'style.css' || s.endsWith('.css')) return 'css';
   if (
     s === 'js' ||
+    s === 'mjs' ||
     s === 'javascript' ||
     s === 'script.js' ||
     s === 'main.js' ||

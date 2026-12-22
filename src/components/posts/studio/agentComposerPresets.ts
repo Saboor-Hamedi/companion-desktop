@@ -139,6 +139,15 @@ export const CODE_QUICK_COMMANDS: AgentQuickCommand[] = [
     autoSend: true,
   },
   {
+    id: 'post',
+    command: '/post',
+    label: 'Write companion post',
+    description: 'Draft a full Write-tab article & guide for this activity',
+    prompt:
+      'Write a clean, engaging companion post in the Write tab introducing this activity, its controls, and what learners will gain from it.',
+    autoSend: true,
+  },
+  {
     id: 'sound',
     command: '/sound',
     label: 'Web Audio SFX',

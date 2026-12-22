@@ -60,12 +60,18 @@ interface SlidePalette {
 }
 
 const DECK_PALETTES: Record<string, SlidePalette> = {
-  'slate-pro': { bg: 'F8FAFC', surface: 'FFFFFF', surfaceSoft: 'EFF6FF', border: 'CBD5E1', text: '0F172A', muted: '475569', accent: '2563EB', accent2: '0EA5E9', accentInk: 'FFFFFF' },
-  'paper-study': { bg: 'FBF9F5', surface: 'FFFFFF', surfaceSoft: 'F1F5F9', border: 'DDD6C8', text: '1C1917', muted: '57534E', accent: '0F766E', accent2: 'B45309', accentInk: 'FFFFFF' },
-  'sky-meadow': { bg: 'F0F9FF', surface: 'FFFFFF', surfaceSoft: 'E0F2FE', border: 'BAE6FD', text: '0F172A', muted: '475569', accent: '0284C7', accent2: '10B981', accentInk: 'FFFFFF' },
-  'mint-garden': { bg: 'ECFDF5', surface: 'FFFFFF', surfaceSoft: 'D1FAE5', border: 'A7F3D0', text: '0F2922', muted: '476B60', accent: '0F9D8A', accent2: 'D97706', accentInk: 'FFFFFF' },
-  'desert-gold': { bg: 'FFFBEB', surface: 'FFFFFF', surfaceSoft: 'FEF3C7', border: 'FDE68A', text: '291B0C', muted: '78593A', accent: 'C27803', accent2: '0F9D8A', accentInk: 'FFFFFF' },
-  'lantern-night': { bg: '0F172A', surface: '1E293B', surfaceSoft: '172554', border: '334155', text: 'F8FAFC', muted: '94A3B8', accent: '38BDF8', accent2: 'F5B82E', accentInk: '0F172A' },
+  'slate-pro': { bg: 'F8FAFC', surface: 'FFFFFF', surfaceSoft: 'F1F5F9', border: 'E2E8F0', text: '0F172A', muted: '475569', accent: '1D4ED8', accent2: '0F766E', accentInk: 'FFFFFF' },
+  'solid-obsidian': { bg: '0B0C10', surface: '14161C', surfaceSoft: '1C1F28', border: '262A36', text: 'F8FAFC', muted: '94A3B8', accent: '38BDF8', accent2: 'F59E0B', accentInk: '082F49' },
+  'paper-study': { bg: 'FAF8F3', surface: 'FFFFFF', surfaceSoft: 'F3EFE6', border: 'E2DCD0', text: '1C1917', muted: '57534E', accent: '0F766E', accent2: 'B45309', accentInk: 'FFFFFF' },
+  'nordic-studio': { bg: 'F5F6F7', surface: 'FFFFFF', surfaceSoft: 'ECEEF1', border: 'DFE2E7', text: '111318', muted: '525866', accent: 'E11D48', accent2: '111318', accentInk: 'FFFFFF' },
+  'mint-garden': { bg: 'F2FBF7', surface: 'FFFFFF', surfaceSoft: 'E6F5EE', border: 'C6E8DA', text: '0C241D', muted: '3E6257', accent: '047857', accent2: 'D97706', accentInk: 'FFFFFF' },
+  'sky-meadow': { bg: 'F3F9FE', surface: 'FFFFFF', surfaceSoft: 'E5F2FB', border: 'C7DFF2', text: '0C2340', muted: '45607C', accent: '0369A1', accent2: '059669', accentInk: 'FFFFFF' },
+  'science-lab': { bg: 'F4F7FA', surface: 'FFFFFF', surfaceSoft: 'EAF1F8', border: 'D3DFEC', text: '0B192C', muted: '4A607A', accent: '0284C7', accent2: 'D97706', accentInk: 'FFFFFF' },
+  'arcade-midnight': { bg: '090D1A', surface: '121A30', surfaceSoft: '1B2644', border: '28365C', text: 'F1F5F9', muted: '94A3B8', accent: '38BDF8', accent2: 'F59E0B', accentInk: '082F49' },
+  'tabletop-felt': { bg: '0D3B26', surface: '144D33', surfaceSoft: '1C5E40', border: '2C7554', text: 'F8FAFC', muted: 'B7D7C7', accent: 'EAB308', accent2: '34D399', accentInk: '1C1403' },
+  'retro-pixel': { bg: '15131C', surface: '201D2B', surfaceSoft: '2B273A', border: '3E3954', text: 'FAFAF9', muted: 'A8A29E', accent: 'F97316', accent2: '22C55E', accentInk: '1C0A00' },
+  'desert-gold': { bg: 'FDF9EF', surface: 'FFFDF8', surfaceSoft: 'F4E7C8', border: 'E5D1A6', text: '2B1C0A', muted: '6F5232', accent: 'B45309', accent2: '0F766E', accentInk: 'FFFFFF' },
+  'lantern-night': { bg: '0B132B', surface: '142240', surfaceSoft: '1C2F56', border: '2A4170', text: 'F8FAFC', muted: '9BB3CC', accent: 'F5B82E', accent2: '14B8A6', accentInk: '0B132B' },
 };
 
 const VALID_LAYOUTS = new Set<DeckSlideLayout>([

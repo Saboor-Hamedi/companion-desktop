@@ -403,8 +403,10 @@ describe('Code Studio Diff & Intent Classification', () => {
     assert.equal(WUDU_STEPS.length, 8);
     assert.ok(DAILY_DUAS.length >= 8);
     assert.ok(ADAB_MANNERS.length >= 8);
-    assert.equal(Object.keys(COMPANION_THEMES).length, 6);
+    assert.equal(Object.keys(COMPANION_THEMES).length, 12);
     assert.ok(COMPANION_THEMES['slate-pro']);
+    assert.ok(COMPANION_THEMES['solid-obsidian']);
+    assert.ok(COMPANION_THEMES['arcade-midnight']);
 
     // Verify generated browser runtime script compiles cleanly & makeMathQuiz produces valid questions
     const runtimeMarkup = buildCompanionKitRuntimeScript();

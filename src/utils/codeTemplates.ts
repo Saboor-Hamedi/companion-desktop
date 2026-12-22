@@ -29,170 +29,58 @@ export const STARTER_TEMPLATES: Record<
     files: {
       html: `<main class="quiz-app">
   <header class="top-bar">
-    <div class="brand-pills">
+    <div class="char-tabs" role="tablist" aria-label="Choose study companion">
       <button id="pickNuri" class="char-btn active" type="button">Nuri</button>
       <button id="pickRafi" class="char-btn" type="button">Rafi</button>
     </div>
-    <div class="stars" aria-live="polite">Stars: <strong id="score">0</strong> / <span id="total">4</span></div>
+    <div class="score-meta" aria-live="polite">Score <strong id="score">0</strong> / <span id="total">4</span></div>
   </header>
 
-  <section class="mascot-stage">
-    <div id="mascotMount"></div>
-  </section>
+  <section class="mascot-stage"><div id="mascotMount"></div></section>
 
   <section class="card" id="questionCard">
     <p class="step" id="stepLabel">Question 1 of 4</p>
     <h1 id="questionText">Loading question…</h1>
     <div id="choices" class="choices"></div>
     <div class="actions">
+      <span class="kbd-hint">Keys 1–4 · Enter</span>
       <button id="nextBtn" class="next-btn hidden" type="button">Next Question →</button>
     </div>
   </section>
 </main>`,
       css: `* { box-sizing: border-box; }
-:root {
-  --emerald: #0f9d8a;
-  --gold: #f5b82e;
-  --cream: #fff9ee;
-  --ink: #0f172a;
-}
 html, body {
-  margin: 0;
-  width: 100%;
-  min-height: 100%;
-  background: radial-gradient(circle at top, #e6faf5, var(--cream) 65%);
-  color: var(--ink);
-  font-family: system-ui, -apple-system, sans-serif;
-  display: grid;
-  place-items: center;
-  padding: 16px;
+  margin: 0; width: 100%; min-height: 100%;
+  background: var(--ck-bg-grad, #ecfdf5); color: var(--ck-text, #0f2922);
+  font-family: var(--ck-font, system-ui, -apple-system, sans-serif);
+  display: grid; place-items: center; padding: 16px;
 }
-.quiz-app {
-  width: min(96vw, 560px);
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.top-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-.brand-pills { display: flex; gap: 6px; }
-.char-btn {
-  border: 1px solid rgba(15, 157, 138, 0.35);
-  background: #ffffff;
-  color: #0f766e;
-  border-radius: 999px;
-  padding: 6px 14px;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-}
-.char-btn.active {
-  background: var(--emerald);
-  color: #ffffff;
-  border-color: var(--emerald);
-}
-.stars {
-  font-size: 13px;
-  font-weight: 700;
-  color: #b45309;
-  background: rgba(245, 184, 46, 0.2);
-  padding: 6px 12px;
-  border-radius: 999px;
-}
-.mascot-stage {
-  display: flex;
-  justify-content: center;
-  min-height: 92px;
-}
-.card {
-  background: #ffffff;
-  border: 1.5px solid rgba(15, 157, 138, 0.22);
-  border-radius: 18px;
-  padding: 20px;
-  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.06);
-}
-.step {
-  margin: 0 0 6px;
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--emerald);
-}
-h1 {
-  margin: 0 0 16px;
-  font-size: 20px;
-  line-height: 1.35;
-}
-.choices {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
+.quiz-app { width: min(96vw, 560px); display: flex; flex-direction: column; gap: 14px; }
+.top-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.char-tabs { display: inline-flex; gap: 4px; padding: 3px; border-radius: 9px; background: var(--ck-surface-soft); border: 1px solid var(--ck-border); }
+.char-btn { border: none; background: transparent; color: var(--ck-muted); border-radius: 6px; padding: 5px 12px; font-size: 12px; font-weight: 700; cursor: pointer; }
+.char-btn.active { background: var(--ck-accent); color: var(--ck-accent-ink); }
+.score-meta { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ck-text); }
+.mascot-stage { display: flex; justify-content: center; min-height: 92px; }
+.card { background: var(--ck-surface); border: 1px solid var(--ck-border); border-radius: 14px; padding: 22px; box-shadow: var(--ck-shadow); }
+.step { margin: 0 0 6px; font-size: 12px; font-weight: 700; color: var(--ck-accent); }
+h1 { margin: 0 0 16px; font-size: 20px; line-height: 1.35; text-wrap: balance; }
+.choices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 @media (max-width: 460px) { .choices { grid-template-columns: 1fr; } }
-.choice-btn {
-  border: 1.5px solid #e2e8f0;
-  background: #f8fafc;
-  color: var(--ink);
-  border-radius: 12px;
-  padding: 12px 14px;
-  font-size: 14px;
-  font-weight: 700;
-  cursor: pointer;
-  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
-}
-.choice-btn:hover:not(:disabled) {
-  transform: translateY(-1px);
-  border-color: var(--emerald);
-  background: #f0fdfa;
-}
-.choice-btn.correct { background: #dcfce7; border-color: #10b981; color: #065f46; }
-.choice-btn.wrong { background: #fef3c7; border-color: #f59e0b; color: #92400e; }
-.actions { display: flex; justify-content: flex-end; margin-top: 14px; }
-.next-btn {
-  background: var(--emerald);
-  color: #ffffff;
-  border: none;
-  border-radius: 10px;
-  padding: 10px 18px;
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-}
+.choice-btn { border: 1px solid var(--ck-border); background: var(--ck-bg); color: var(--ck-text); border-radius: 10px; padding: 12px 14px; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; transition: transform 0.12s ease, border-color 0.14s ease; }
+.choice-btn:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--ck-accent); }
+.choice-btn.correct { background: rgba(5,150,105,0.12); border-color: var(--ck-success); color: var(--ck-success); }
+.choice-btn.wrong { background: rgba(217,119,6,0.12); border-color: var(--ck-warn); color: var(--ck-warn); }
+.actions { display: flex; align-items: center; justify-content: space-between; margin-top: 16px; }
+.kbd-hint { font-size: 11.5px; color: var(--ck-muted); }
+.next-btn { background: var(--ck-accent); color: var(--ck-accent-ink); border: none; border-radius: 8px; padding: 9px 16px; font-size: 13px; font-weight: 700; cursor: pointer; }
 .hidden { display: none; }`,
-      js: `const QUESTIONS = [
-  {
-    q: 'What do we say before eating our food?',
-    options: ['Bismillah', 'Alhamdulillah', 'SubhanAllah', 'Allahu Akbar'],
-    answer: 0,
-    praise: 'MashaAllah! We say Bismillah before eating!',
-    hint: 'Good try! We start eating by saying Bismillah.',
-  },
-  {
-    q: 'How many daily Fard prayers do Muslims pray each day?',
-    options: ['3 prayers', '5 prayers', '7 prayers', '2 prayers'],
-    answer: 1,
-    praise: 'Awesome! Fajr, Dhuhr, Asr, Maghrib, and Isha — 5 daily prayers!',
-    hint: 'Almost! There are 5 daily prayers every day.',
-  },
-  {
-    q: 'What do we say to greet our family and friends?',
-    options: ['Assalamu Alaikum', 'Goodnight', 'Excuse me', 'Goodbye'],
-    answer: 0,
-    praise: 'Wonderful! Assalamu Alaikum means Peace be upon you!',
-    hint: 'Nice try! We greet each other with Assalamu Alaikum.',
-  },
-  {
-    q: 'Which month is the blessed month of fasting?',
-    options: ['Shawwal', 'Muharram', 'Ramadan', 'Rajab'],
-    answer: 2,
-    praise: 'Brilliant! Ramadan is the blessed month of fasting and Quran!',
-    hint: 'Keep going! The blessed month of fasting is Ramadan.',
-  },
+      js: `CompanionKit.theme.apply('mint-garden');
+const QUESTIONS = [
+  { q: 'What do we say before eating our food?', options: ['Bismillah', 'Alhamdulillah', 'SubhanAllah', 'Allahu Akbar'], answer: 0, praise: 'MashaAllah! We say Bismillah before eating!', hint: 'Good try! We start eating by saying Bismillah.' },
+  { q: 'How many daily Fard prayers do Muslims pray each day?', options: ['3 prayers', '5 prayers', '7 prayers', '2 prayers'], answer: 1, praise: 'Awesome! Fajr, Dhuhr, Asr, Maghrib, and Isha — 5 daily prayers!', hint: 'Almost! There are 5 daily prayers every day.' },
+  { q: 'What do we say to greet our family and friends?', options: ['Assalamu Alaikum', 'Goodnight', 'Excuse me', 'Goodbye'], answer: 0, praise: 'Wonderful! Assalamu Alaikum means Peace be upon you!', hint: 'Nice try! We greet each other with Assalamu Alaikum.' },
+  { q: 'Which month is the blessed month of fasting?', options: ['Shawwal', 'Muharram', 'Ramadan', 'Rajab'], answer: 2, praise: 'Brilliant! Ramadan is the blessed month of fasting and Quran!', hint: 'Keep going! The blessed month of fasting is Ramadan.' },
 ];
 
 let activeChar = 'nuri';
@@ -201,10 +89,8 @@ let score = 0;
 let answered = false;
 
 const mascot = window.CompanionMascots.mount('mascotMount', {
-  character: activeChar,
-  mood: 'wave',
-  size: 88,
-  speech: 'Assalamu Alaikum! Pick an answer to earn golden stars!',
+  character: activeChar, mood: 'wave', size: 88,
+  speech: 'Assalamu Alaikum! Pick an answer to earn stars!',
 });
 
 const scoreEl = document.getElementById('score');
@@ -215,24 +101,18 @@ const choicesEl = document.getElementById('choices');
 const nextBtn = document.getElementById('nextBtn');
 const pickNuri = document.getElementById('pickNuri');
 const pickRafi = document.getElementById('pickRafi');
-
 totalEl.textContent = String(QUESTIONS.length);
 
 function switchChar(next) {
   activeChar = next;
   pickNuri.classList.toggle('active', next === 'nuri');
   pickRafi.classList.toggle('active', next === 'rafi');
+  CompanionKit.fx.play('tap');
   if (mascot) {
     mascot.setCharacter(next);
-    mascot.say(
-      next === 'nuri'
-        ? 'Hi! I am Nuri — let us light up the right answers!'
-        : 'Hey! I am Rafi — ready to collect all 4 stars?',
-      'wave'
-    );
+    mascot.say(next === 'nuri' ? 'Hi! I am Nuri — let us light up the right answers!' : 'Hey! I am Rafi — ready to collect all 4 stars?', 'wave');
   }
 }
-
 pickNuri.addEventListener('click', () => switchChar('nuri'));
 pickRafi.addEventListener('click', () => switchChar('rafi'));
 
@@ -240,12 +120,14 @@ function renderQuestion() {
   answered = false;
   nextBtn.classList.add('hidden');
   if (index >= QUESTIONS.length) {
-    stepEl.textContent = 'Quiz Complete!';
-    qEl.textContent = 'MashaAllah! You earned ' + score + ' out of ' + QUESTIONS.length + ' stars!';
+    stepEl.textContent = 'Quiz Complete';
+    qEl.textContent = 'Well done! You scored ' + score + ' out of ' + QUESTIONS.length + '.';
     choicesEl.innerHTML = '';
     nextBtn.textContent = 'Play Again';
     nextBtn.classList.remove('hidden');
-    if (mascot) mascot.say('Takbir! You did an amazing job today!', 'celebrate');
+    CompanionKit.fx.play('win');
+    CompanionKit.fx.confetti();
+    if (mascot) mascot.say('Amazing work today!', 'celebrate');
     return;
   }
   const item = QUESTIONS[index];
@@ -259,7 +141,7 @@ function renderQuestion() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'choice-btn';
-    btn.textContent = label;
+    btn.textContent = (i + 1) + '. ' + label;
     btn.addEventListener('click', () => handlePick(i, btn));
     choicesEl.appendChild(btn);
   });
@@ -277,23 +159,32 @@ function handlePick(choiceIdx, clickedBtn) {
   if (choiceIdx === item.answer) {
     score += 1;
     scoreEl.textContent = String(score);
+    CompanionKit.fx.play('correct');
     if (mascot) mascot.say(item.praise, 'celebrate');
   } else {
     clickedBtn.classList.add('wrong');
+    CompanionKit.fx.play('tryAgain');
     if (mascot) mascot.say(item.hint, 'encourage');
   }
   nextBtn.classList.remove('hidden');
 }
 
-nextBtn.addEventListener('click', () => {
-  if (index >= QUESTIONS.length) {
-    index = 0;
-    score = 0;
-    scoreEl.textContent = '0';
-  } else {
-    index += 1;
-  }
+function advance() {
+  if (index >= QUESTIONS.length) { index = 0; score = 0; scoreEl.textContent = '0'; }
+  else { index += 1; }
   renderQuestion();
+}
+nextBtn.addEventListener('click', advance);
+
+window.addEventListener('keydown', (e) => {
+  if (!answered && ['1', '2', '3', '4'].includes(e.key)) {
+    const idx = Number(e.key) - 1;
+    const btn = choicesEl.querySelectorAll('button')[idx];
+    if (btn) handlePick(idx, btn);
+  } else if ((e.key === 'Enter' || e.key === ' ') && !nextBtn.classList.contains('hidden')) {
+    e.preventDefault();
+    advance();
+  }
 });
 
 renderQuestion();`,
@@ -304,92 +195,51 @@ renderQuestion();`,
     files: {
       html: `<div class="game-shell">
   <div class="hud">
-    <span>Score: <strong id="score">0</strong></span>
-    <span>Lives: <strong id="lives">3</strong></span>
-    <button id="restartBtn" type="button">Restart</button>
+    <div class="hud-stats">
+      <span>Score <strong id="score">0</strong></span>
+      <span>Best <strong id="best">0</strong></span>
+      <span>Lives <strong id="lives">3</strong></span>
+    </div>
+    <div class="hud-btns">
+      <button id="pauseBtn" type="button">Pause</button>
+      <button id="restartBtn" type="button">Restart</button>
+    </div>
   </div>
   <div class="stage">
-    <canvas id="game" width="640" height="360" tabindex="0"></canvas>
+    <canvas id="game" tabindex="0"></canvas>
     <div id="overlay" class="overlay hidden">
       <h2 id="overlayTitle">Game Over</h2>
       <p id="overlaySub">Press Space or click Play Again</p>
       <button id="playAgainBtn" type="button">Play Again</button>
     </div>
   </div>
-  <p class="hint">Move with Arrow / A-D keys or drag/touch to catch the orbs.</p>
+  <p class="hint">Move with Arrow / A-D keys or drag/touch · Press P to pause</p>
 </div>`,
       css: `* { box-sizing: border-box; }
 html, body {
-  margin: 0;
-  width: 100%;
-  height: 100%;
-  background: #0b1020;
-  color: #f8fafc;
-  font-family: system-ui, -apple-system, sans-serif;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
+  margin: 0; width: 100%; height: 100%; background: var(--ck-bg, #070b14); color: var(--ck-text, #f8fafc);
+  font-family: var(--ck-font, system-ui, -apple-system, sans-serif);
+  display: grid; place-items: center; overflow: hidden; padding: 12px;
 }
-.game-shell {
-  width: min(94vw, 680px);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.hud {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
-}
-.hud button, .overlay button {
-  background: #38bdf8;
-  color: #082f49;
-  border: none;
-  border-radius: 6px;
-  padding: 6px 14px;
-  font-weight: 700;
-  cursor: pointer;
-}
-.stage {
-  position: relative;
-  width: 100%;
-}
-canvas {
-  display: block;
-  width: 100%;
-  height: auto;
-  border-radius: 8px;
-  background: radial-gradient(circle at top, #172554, #090d1a);
-  border: 1px solid rgba(148, 163, 184, 0.25);
-  touch-action: none;
-  outline: none;
-}
-.overlay {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  background: rgba(9, 13, 26, 0.78);
-  border-radius: 8px;
-}
+.game-shell { width: min(96vw, 720px); display: flex; flex-direction: column; gap: 10px; }
+.hud { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.hud-stats { display: flex; gap: 16px; }
+.hud-btns { display: flex; gap: 6px; }
+.hud button, .overlay button { background: var(--ck-accent, #38bdf8); color: var(--ck-accent-ink, #061523); border: none; border-radius: var(--ck-radius, 8px); padding: 6px 13px; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.hud button#pauseBtn { background: var(--ck-surface-soft, #172033); color: var(--ck-text, #f8fafc); border: 1px solid var(--ck-border, rgba(148,163,184,0.22)); }
+.stage { position: relative; width: 100%; aspect-ratio: 16 / 9; }
+canvas { display: block; width: 100%; height: 100%; border-radius: var(--ck-radius, 8px); border: 1px solid var(--ck-border, rgba(148,163,184,0.22)); touch-action: none; outline: none; }
+.overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: rgba(7,11,20,0.82); border-radius: var(--ck-radius, 8px); }
 .overlay.hidden { display: none; }
-.overlay h2 { margin: 0; font-size: 24px; }
-.overlay p { margin: 0 0 6px; font-size: 13px; color: #cbd5e1; }
-.hint {
-  margin: 0;
-  font-size: 12px;
-  color: #94a3b8;
-  text-align: center;
-}`,
-      js: `const canvas = document.getElementById('game');
-const ctx = canvas.getContext('2d');
+.overlay h2 { margin: 0; font-size: 24px; font-family: var(--ck-font-display, inherit); }
+.overlay p { margin: 0 0 6px; font-size: 13px; color: var(--ck-muted, #94a3b8); }
+.hint { margin: 0; font-size: 12px; color: var(--ck-muted, #94a3b8); text-align: center; }`,
+      js: `CompanionKit.theme.apply('arcade-midnight');
+const canvas = document.getElementById('game');
 const scoreEl = document.getElementById('score');
+const bestEl = document.getElementById('best');
 const livesEl = document.getElementById('lives');
+const pauseBtn = document.getElementById('pauseBtn');
 const restartBtn = document.getElementById('restartBtn');
 const overlayEl = document.getElementById('overlay');
 const overlayTitle = document.getElementById('overlayTitle');
@@ -398,41 +248,53 @@ const playAgainBtn = document.getElementById('playAgainBtn');
 
 const LOGICAL_W = 640;
 const LOGICAL_H = 360;
+const { ctx } = CompanionKit.game.setupCanvas(canvas, { width: LOGICAL_W, height: LOGICAL_H });
+const bestTracker = CompanionKit.game.bestScore('arcade-starter');
+
 const state = {
   mode: 'playing',
   score: 0,
   lives: 3,
-  player: { x: LOGICAL_W / 2, y: LOGICAL_H - 28, w: 92, h: 12, speed: 420 },
-  orb: { x: 180, y: 20, r: 10, vy: 170 },
+  player: { x: LOGICAL_W / 2, y: LOGICAL_H - 30, w: 96, h: 12, speed: 440 },
+  orb: { x: 180, y: 20, r: 12, vy: 175, kind: 'star' },
   particles: [],
   keys: { left: false, right: false },
-  lastTime: performance.now(),
 };
 
 function spawnOrb() {
-  state.orb.x = 28 + Math.random() * (LOGICAL_W - 56);
-  state.orb.y = -14;
-  state.orb.vy = Math.min(440, 170 + state.score * 12);
+  state.orb.x = 32 + Math.random() * (LOGICAL_W - 64);
+  state.orb.y = -16;
+  state.orb.vy = Math.min(440, 175 + state.score * 12);
+  state.orb.kind = state.score > 0 && state.score % 5 === 0 ? 'gem' : 'star';
 }
 
 function spawnBurst(x, y, color) {
-  for (let i = 0; i < 10; i++) {
-    const angle = (Math.PI * 2 * i) / 10 + Math.random() * 0.4;
-    const speed = 70 + Math.random() * 140;
-    state.particles.push({
-      x,
-      y,
-      vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed,
-      life: 0.45,
-      color,
-    });
+  for (let i = 0; i < 12; i++) {
+    const a = (Math.PI * 2 * i) / 12 + Math.random() * 0.35;
+    const sp = 75 + Math.random() * 145;
+    state.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.45, color });
   }
 }
 
 function syncHud() {
   scoreEl.textContent = String(state.score);
+  bestEl.textContent = String(bestTracker.get());
   livesEl.textContent = String(state.lives);
+  pauseBtn.textContent = state.mode === 'paused' ? 'Resume' : 'Pause';
+}
+
+function togglePause() {
+  if (state.mode === 'gameover') return;
+  state.mode = state.mode === 'paused' ? 'playing' : 'paused';
+  if (state.mode === 'paused') {
+    overlayTitle.textContent = 'Paused';
+    overlaySub.textContent = 'Press P or click Resume to continue';
+    playAgainBtn.textContent = 'Resume';
+    overlayEl.classList.remove('hidden');
+  } else {
+    overlayEl.classList.add('hidden');
+  }
+  syncHud();
 }
 
 function resetGame() {
@@ -442,18 +304,17 @@ function resetGame() {
   state.particles = [];
   state.player.x = LOGICAL_W / 2;
   overlayEl.classList.add('hidden');
+  playAgainBtn.textContent = 'Play Again';
   syncHud();
   spawnOrb();
-  state.lastTime = performance.now();
   canvas.focus();
 }
 
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === ' ') {
-    e.preventDefault();
-  }
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === ' ') e.preventDefault();
   if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') state.keys.left = true;
   if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') state.keys.right = true;
+  if (e.key === 'p' || e.key === 'P') togglePause();
   if (e.key === ' ' && state.mode === 'gameover') resetGame();
 });
 window.addEventListener('keyup', (e) => {
@@ -461,13 +322,13 @@ window.addEventListener('keyup', (e) => {
   if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') state.keys.right = false;
 });
 canvas.addEventListener('pointermove', (e) => {
+  if (state.mode !== 'playing') return;
   const rect = canvas.getBoundingClientRect();
-  if (rect.width > 0) {
-    state.player.x = ((e.clientX - rect.left) / rect.width) * LOGICAL_W;
-  }
+  if (rect.width > 0) state.player.x = ((e.clientX - rect.left) / rect.width) * LOGICAL_W;
 });
+pauseBtn.addEventListener('click', togglePause);
 restartBtn.addEventListener('click', resetGame);
-playAgainBtn.addEventListener('click', resetGame);
+playAgainBtn.addEventListener('click', () => (state.mode === 'paused' ? togglePause() : resetGame()));
 
 function update(dt) {
   if (state.mode !== 'playing') return;
@@ -480,18 +341,23 @@ function update(dt) {
   const hitY = orb.y + orb.r >= player.y && orb.y - orb.r <= player.y + player.h;
   const hitX = Math.abs(orb.x - player.x) <= player.w / 2 + orb.r;
   if (hitY && hitX) {
-    state.score += 1;
-    spawnBurst(orb.x, player.y, '#38bdf8');
+    const pts = orb.kind === 'gem' ? 3 : 1;
+    state.score += pts;
+    bestTracker.set(state.score);
+    CompanionKit.fx.play(orb.kind === 'gem' ? 'star' : 'correct');
+    spawnBurst(orb.x, player.y, orb.kind === 'gem' ? '#38bdf8' : '#f5b82e');
     syncHud();
     spawnOrb();
   } else if (orb.y - orb.r > LOGICAL_H) {
     state.lives -= 1;
+    CompanionKit.fx.play('tryAgain');
     spawnBurst(orb.x, LOGICAL_H - 8, '#f87171');
     syncHud();
     if (state.lives <= 0) {
       state.mode = 'gameover';
       overlayTitle.textContent = 'Game Over';
-      overlaySub.textContent = 'Final Score: ' + state.score + ' — Press Space or click Play Again';
+      overlaySub.textContent = 'Score: ' + state.score + ' · Best: ' + bestTracker.get();
+      playAgainBtn.textContent = 'Play Again';
       overlayEl.classList.remove('hidden');
     } else {
       spawnOrb();
@@ -500,25 +366,21 @@ function update(dt) {
 
   for (let i = state.particles.length - 1; i >= 0; i--) {
     const p = state.particles[i];
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-    p.life -= dt;
+    p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
     if (p.life <= 0) state.particles.splice(i, 1);
   }
 }
 
 function render() {
-  ctx.clearRect(0, 0, LOGICAL_W, LOGICAL_H);
+  CompanionKit.assets.drawBackdrop(ctx, LOGICAL_W, LOGICAL_H, 'space');
   const { player, orb } = state;
-
-  ctx.fillStyle = '#38bdf8';
-  ctx.beginPath();
-  ctx.arc(orb.x, orb.y, orb.r, 0, Math.PI * 2);
-  ctx.fill();
-
+  CompanionKit.assets.drawSprite(ctx, orb.kind, orb.x, orb.y, orb.r * 2.1, {
+    color: orb.kind === 'gem' ? '#38bdf8' : '#f5b82e',
+  });
   ctx.fillStyle = '#f8fafc';
-  ctx.fillRect(player.x - player.w / 2, player.y, player.w, player.h);
-
+  ctx.beginPath();
+  ctx.roundRect(player.x - player.w / 2, player.y, player.w, player.h, 6);
+  ctx.fill();
   for (const p of state.particles) {
     ctx.globalAlpha = Math.max(0, p.life / 0.45);
     ctx.fillStyle = p.color;
@@ -527,75 +389,107 @@ function render() {
   ctx.globalAlpha = 1;
 }
 
-function loop(now) {
-  const dt = Math.min(0.05, Math.max(0, (now - state.lastTime) / 1000));
-  state.lastTime = now;
-  update(dt);
-  render();
-  requestAnimationFrame(loop);
-}
-
 resetGame();
-requestAnimationFrame(loop);`,
+CompanionKit.game.loop((dt) => { update(dt); render(); });`,
     },
   },
   website: {
     label: 'Interactive Website Starter',
     files: {
-      html: `<main class="page">
-  <span class="badge">Interactive Demo</span>
-  <h1>Build &amp; Ship Interactive Websites</h1>
-  <p>Edit HTML, CSS, and JavaScript in separate tabs, then hit <strong>Preview Live Play</strong>.</p>
-  <button id="actionBtn" type="button">Clicks: 0</button>
-</main>`,
+      html: `<div class="site">
+  <header class="topbar">
+    <span class="brand">StudyHub</span>
+    <nav class="nav-tabs" role="tablist" aria-label="Course modules">
+      <button class="nav-tab active" data-tab="overview" type="button">Overview</button>
+      <button class="nav-tab" data-tab="syllabus" type="button">Syllabus</button>
+      <button class="nav-tab" data-tab="practice" type="button">Quick Check</button>
+    </nav>
+    <button id="themeBtn" class="ghost-btn" type="button">Dark Mode</button>
+  </header>
+
+  <main class="hero">
+    <p class="kicker">Interactive Course Companion · 3 Modules</p>
+    <h1>Design Clear, Engaging Learning Experiences</h1>
+    <p class="lead">Switch tabs above to inspect structured course lessons, track module progress, and test instant interactive checks.</p>
+    <section id="panel" class="panel" aria-live="polite"></section>
+  </main>
+</div>`,
       css: `* { box-sizing: border-box; }
-html, body {
-  margin: 0;
-  min-height: 100%;
-  background: linear-gradient(140deg, #0f172a, #1e293b);
-  color: #f8fafc;
-  font-family: system-ui, -apple-system, sans-serif;
-  display: grid;
-  place-items: center;
-  padding: 24px;
+html, body { margin: 0; min-height: 100%; background: var(--ck-bg, #f9fafb); color: var(--ck-text, #111827); font-family: var(--ck-font, system-ui, -apple-system, sans-serif); transition: background 0.18s ease, color 0.18s ease; }
+.site { max-width: 820px; margin: 0 auto; padding: 20px; }
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--ck-border, #e5e7eb); }
+.brand { font-weight: 800; font-size: 16px; letter-spacing: -0.02em; white-space: nowrap; }
+.nav-tabs { display: flex; gap: 4px; }
+.nav-tab { border: none; background: transparent; color: var(--ck-muted, #4b5563); padding: 6px 12px; border-radius: var(--ck-radius, 8px); font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.nav-tab.active { background: var(--ck-surface, #ffffff); color: var(--ck-text, #111827); box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
+.ghost-btn { border: 1px solid var(--ck-border, #e5e7eb); background: var(--ck-surface, #ffffff); color: var(--ck-text, #111827); border-radius: var(--ck-radius, 8px); padding: 6px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.hero { padding: 32px 0 16px; }
+.kicker { margin: 0 0 8px; font-size: 12.5px; font-weight: 600; color: var(--ck-accent, #111827); }
+h1 { margin: 0 0 10px; font-family: var(--ck-font-display, inherit); font-size: clamp(24px, 3.6vw, 34px); line-height: 1.18; letter-spacing: -0.025em; text-wrap: balance; }
+.lead { margin: 0 0 24px; max-width: 62ch; color: var(--ck-muted, #4b5563); line-height: 1.6; font-size: 15px; }
+.panel { background: var(--ck-surface, #ffffff); border: 1px solid var(--ck-border, #e5e7eb); border-radius: var(--ck-radius, 8px); padding: 22px; }
+.panel-title { margin: 0 0 8px; font-size: 18px; }
+.panel-copy { margin: 0 0 14px; color: var(--ck-muted, #4b5563); font-size: 14px; }
+.check-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.check-msg { margin: 12px 0 0; font-size: 13px; font-weight: 600; }
+.module-row { display: flex; align-items: center; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--ck-border, #e5e7eb); font-size: 14px; }
+.module-row:last-child { border-bottom: none; }
+.primary-btn { background: var(--ck-accent, #111827); color: var(--ck-accent-ink, #ffffff); border: none; border-radius: var(--ck-radius, 8px); padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer; }`,
+      js: `CompanionKit.theme.apply('nordic-studio');
+const panel = document.getElementById('panel');
+const themeBtn = document.getElementById('themeBtn');
+const tabs = Array.from(document.querySelectorAll('.nav-tab'));
+const modules = [
+  { id: 1, title: '01. Core Concepts & Visual Models', done: true },
+  { id: 2, title: '02. Guided Classroom Examples', done: false },
+  { id: 3, title: '03. Self-Check & Printable Review', done: false },
+];
+let activeTab = 'overview';
+let darkMode = false;
+
+function renderTab() {
+  tabs.forEach((t) => t.classList.toggle('active', t.dataset.tab === activeTab));
+  const doneCount = modules.filter((m) => m.done).length;
+  if (activeTab === 'overview') {
+    panel.innerHTML = '<h2 class="panel-title">Progress Summary</h2>'
+      + '<p class="panel-copy">Completed ' + doneCount + ' of ' + modules.length + ' lessons.</p>'
+      + '<button id="goSyllabus" class="primary-btn" type="button">Open Syllabus →</button>';
+    document.getElementById('goSyllabus').addEventListener('click', () => { activeTab = 'syllabus'; renderTab(); });
+  } else if (activeTab === 'syllabus') {
+    panel.innerHTML = modules.map((m) =>
+      '<div class="module-row"><span>' + m.title + '</span>'
+      + '<button class="ghost-btn" data-mod="' + m.id + '" type="button">' + (m.done ? 'Completed ✓' : 'Mark Done') + '</button></div>'
+    ).join('');
+    panel.querySelectorAll('[data-mod]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mod = modules.find((x) => x.id === Number(btn.dataset.mod));
+        if (mod) { mod.done = !mod.done; renderTab(); }
+      });
+    });
+  } else {
+    panel.innerHTML = '<h2 class="panel-title">Quick Check</h2>'
+      + '<p class="panel-copy">Which HTML element gives a crisp 2D drawing surface for games?</p>'
+      + '<div class="check-row">'
+      + '<button class="ghost-btn" data-ans="no" type="button">&lt;table&gt;</button>'
+      + '<button class="ghost-btn" data-ans="ok" type="button">&lt;canvas&gt;</button>'
+      + '<button class="ghost-btn" data-ans="no" type="button">&lt;footer&gt;</button></div>'
+      + '<p id="checkMsg" class="check-msg"></p>';
+    panel.querySelectorAll('[data-ans]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const msg = document.getElementById('checkMsg');
+        msg.textContent = b.dataset.ans === 'ok' ? '✓ Correct! <canvas> provides a 2D/WebGL surface.' : '✕ Try again — look for the drawing surface tag.';
+      });
+    });
+  }
 }
-.page {
-  max-width: 520px;
-  text-align: center;
-  padding: 32px;
-  border-radius: 14px;
-  background: rgba(15, 23, 42, 0.72);
-  border: 1px solid rgba(148, 163, 184, 0.22);
-}
-.badge {
-  display: inline-block;
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: rgba(56, 189, 248, 0.16);
-  color: #38bdf8;
-}
-h1 { margin: 14px 0 8px; font-size: 26px; }
-p { margin: 0 0 20px; color: #cbd5e1; line-height: 1.6; font-size: 14px; }
-button {
-  background: #38bdf8;
-  color: #082f49;
-  border: none;
-  border-radius: 8px;
-  padding: 10px 18px;
-  font-weight: 700;
-  font-size: 14px;
-  cursor: pointer;
-}`,
-      js: `const btn = document.getElementById('actionBtn');
-let count = 0;
-btn.addEventListener('click', () => {
-  count += 1;
-  btn.textContent = 'Clicks: ' + count;
-});`,
+
+tabs.forEach((t) => t.addEventListener('click', () => { activeTab = t.dataset.tab; renderTab(); }));
+themeBtn.addEventListener('click', () => {
+  darkMode = !darkMode;
+  CompanionKit.theme.apply(darkMode ? 'solid-obsidian' : 'nordic-studio');
+  themeBtn.textContent = darkMode ? 'Light Mode' : 'Dark Mode';
+});
+renderTab();`,
     },
   },
   slideDeck: {
@@ -613,7 +507,7 @@ btn.addEventListener('click', () => {
     { layout: 'bullets', kicker: 'Core Process', icon: 'leaf', title: 'What Happens Inside the Leaf?', bullets: ['Chlorophyll absorbs light energy inside leaf chloroplasts.', 'Roots transport water upward through xylem vessels.', 'Carbon dioxide enters microscopic pores called stomata.', 'Glucose stores energy and oxygen is released into the air.'], notes: 'Emphasize the three inputs and two outputs.' },
     { layout: 'two-column', kicker: 'Equation Breakdown', icon: 'flask', title: 'Inputs vs Outputs', leftTitle: 'Reactants (Inputs)', leftItems: ['Carbon dioxide (CO₂)', 'Water (H₂O)', 'Light energy'], rightTitle: 'Products (Outputs)', rightItems: ['Glucose (C₆H₁₂O₆)', 'Oxygen (O₂)', 'Stored starch in leaves'] },
     { layout: 'stats', kicker: 'Key Figures', icon: 'sun', title: 'Why Photosynthesis Matters', stats: [{ value: '70%', label: 'Earth oxygen from marine & land photosynthesizers' }, { value: '6 CO₂', label: 'Molecules needed per glucose molecule' }, { value: '25°C', label: 'Typical optimum temperature range' }] },
-    { layout: 'quiz', kicker: 'Check Understanding', title: 'Quick Classroom Check', question: 'Which pigment inside plant cells captures light energy?', options: ['Hemoglobin', 'Chlorophyll', 'Keratin', 'Glucose'], answer: 1, notes: 'Click option B live during class to show instant feedback.' },
+    { layout: 'quiz', kicker: 'Check Understanding', title: 'Quick Classroom Check', question: 'Which pigment inside plant cells captures light energy?', options: ['Hemoglobin', 'Chlorophyll', 'Keratin', 'Glucose'], answer: 1, explanation: 'Chlorophyll is the green pigment inside chloroplasts that absorbs sunlight to power photosynthesis.', notes: 'Click option B live during class to show instant feedback.' },
     { layout: 'summary', kicker: 'Recap', icon: 'book', title: 'Key Takeaways', bullets: ['Photosynthesis occurs in chloroplasts using light energy.', 'Light intensity, CO₂ concentration, and temperature affect the rate.', 'Click Export .pptx above to download this deck for PowerPoint.'] },
   ],
 });`,

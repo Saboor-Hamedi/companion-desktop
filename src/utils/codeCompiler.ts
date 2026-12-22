@@ -560,7 +560,7 @@ export function compileProjectToHtml(
   const mascotScript = needsMascotRuntime ? buildMascotRuntimeScript() : '';
   const companionKitScript = needsCompanionKit ? buildCompanionKitRuntimeScript() : '';
   const headExtras = [
-    options.withConsoleBridge ? SANDBOX_RUNTIME_SHIM : '',
+    SANDBOX_RUNTIME_SHIM,
     options.withConsoleBridge ? CONSOLE_BRIDGE_SCRIPT : '',
     mascotScript,
     companionKitScript,

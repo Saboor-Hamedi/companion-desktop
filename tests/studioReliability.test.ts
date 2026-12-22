@@ -1,0 +1,302 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import vm from 'node:vm';
+import {
+  buildSystemPrompt,
+  classifyTask,
+  formatFriendlyAiError,
+} from '../server/services/codeAgentSupport.ts';
+import { CodeStreamParser } from '../server/services/codeStreamParser.ts';
+import { generatePptxBuffer, sanitizeDeckPayload } from '../server/services/pptxExporter.ts';
+import {
+  compileProjectToHtml,
+  extractProjectFromHtml,
+  STARTER_TEMPLATES,
+} from '../src/utils/codeCompiler.ts';
+import { buildCompanionKitRuntimeScript, COMPANION_THEMES } from '../src/utils/companionKit.ts';
+import { diagnoseStudioProject } from '../src/utils/studioDiagnostics.ts';
+import { normalizeStudioFileKey } from '../src/utils/studioTools.ts';
+
+function checkJsSyntaxWithVm(js: string): { message: string; line: number; column?: number } | null {
+  try {
+    new vm.Script(js, { filename: 'script.js' });
+    return null;
+  } catch (err) {
+    const e = err as Error;
+    const m = (e.stack || '').match(/script\.js:(\d+)/);
+    return {
+      message: e.message || 'SyntaxError',
+      line: m ? Number(m[1]) : 1,
+    };
+  }
+}
+
+describe('Studio Agent, Diagnostics, Compiler, SDK & Template Reliability (10 Fixes)', () => {
+  it('routes fresh deliverable creation requests to build mode even when an unrelated workspace is open', () => {
+    assert.equal(
+      classifyTask({ prompt: 'Create a Cambridge Stage 6 Science slide deck on Photosynthesis' }, true, false),
+      'build'
+    );
+    assert.equal(
+      classifyTask({ prompt: 'Make a printable fractions worksheet with answer key' }, true, false),
+      'build'
+    );
+    assert.equal(
+      classifyTask({ prompt: 'Build a space invaders arcade game from scratch' }, true, false),
+      'build'
+    );
+
+    // References to the existing project stay in surgical edit mode
+    assert.equal(
+      classifyTask({ prompt: 'Update the worksheet title to Grade 5 Math' }, true, false),
+      'edit'
+    );
+    assert.equal(
+      classifyTask({ prompt: 'Make this game faster and add a pause button' }, true, false),
+      'edit'
+    );
+    assert.equal(
+      classifyTask({ prompt: 'Add a new slide to the existing presentation' }, true, false),
+      'edit'
+    );
+  });
+
+  it('recognizes html5/mjs fences and reports exact open-block hints for seamless continuation', () => {
+    assert.equal(normalizeStudioFileKey('html5'), 'html');
+    assert.equal(normalizeStudioFileKey('mjs'), 'js');
+
+    const captured: Record<string, string> = {};
+    const parser = new CodeStreamParser({
+      onFileComplete: (file, code) => {
+        captured[file] = code;
+      },
+    });
+    parser.push('```html5\n<div id="root"></div>\n```\n');
+    parser.push('<file name="js">\nfunction step() {\n  const x = 1;\n');
+    assert.equal(parser.isInsideOpenBlock(), true);
+    const hint = parser.getOpenBlockHint();
+    assert.ok(hint);
+    assert.match(hint, /<file name="js">/);
+    assert.match(hint, /lines written so far/);
+
+    parser.push('  return x + 1;\n}\n</file>');
+    parser.finish();
+    assert.equal(parser.isInsideOpenBlock(), false);
+    assert.equal(captured.html, '<div id="root"></div>');
+    assert.match(captured.js, /return x \+ 1;/);
+  });
+
+  it('skips commented-out and null-guarded DOM IDs while catching missing CompanionKit mount IDs', () => {
+    const cleanReport = diagnoseStudioProject(
+      {
+        html: '<div id="app"></div><div id="deckRoot"></div>',
+        css: '#app { color: #111; }',
+        js: [
+          '// const oldBtn = document.getElementById("ghostCommentBtn");',
+          '/* document.getElementById("blockCommentBtn").click(); */',
+          'document.getElementById("optionalEl")?.classList.add("on");',
+          'if (document.getElementById("guardedEl")) { console.log("ok"); }',
+          'const app = document.getElementById("app");',
+          'CompanionKit.deck.mount("deckRoot", { title: "Demo", slides: [] });',
+        ].join('\n'),
+      },
+      { checkJsSyntax: checkJsSyntaxWithVm }
+    );
+    assert.equal(cleanReport.ok, true);
+    assert.equal(cleanReport.errors.length, 0);
+
+    const brokenMountReport = diagnoseStudioProject(
+      {
+        html: '<div id="app"></div>',
+        css: '',
+        js: 'CompanionKit.deck.mount("missingDeckRoot", { title: "Demo", slides: [] });',
+      },
+      { checkJsSyntax: checkJsSyntaxWithVm }
+    );
+    assert.equal(brokenMountReport.ok, false);
+    assert.ok(
+      brokenMountReport.diagnostics.some(
+        (d) => d.code === 'DOM_MISSING_ID' && d.message.includes('#missingDeckRoot')
+      )
+    );
+  });
+
+  it('formats model-not-found errors with current DeepSeek Flash and DeepSeek V4 Pro model names', () => {
+    const msg = formatFriendlyAiError('model_not_found: invalid model', 'deepseek-unknown');
+    assert.match(msg, /DeepSeek Flash/);
+    assert.match(msg, /DeepSeek V4 Pro/);
+    assert.doesNotMatch(msg, /V3\.2|DeepSeek R1/);
+  });
+
+  it('always injects SANDBOX_RUNTIME_SHIM in published bundles and strips it cleanly on extraction', () => {
+    const project = {
+      html: '<canvas id="stage"></canvas>',
+      css: 'canvas { display: block; }',
+      js: 'localStorage.setItem("best", "10");',
+    };
+    const published = compileProjectToHtml(project, {
+      title: 'Published Game',
+      withConsoleBridge: false,
+    });
+    assert.match(published, /AudioContext/);
+    assert.match(published, /localStorage/);
+    assert.doesNotMatch(published, /studio-error/);
+
+    const extracted = extractProjectFromHtml(published);
+    assert.equal(extracted.html, project.html);
+    assert.equal(extracted.css, project.css);
+    assert.equal(extracted.js, project.js);
+  });
+
+  it('verifies all 5 starter templates pass static diagnostics, JS syntax check, and clean compile/extract', () => {
+    for (const [key, tpl] of Object.entries(STARTER_TEMPLATES)) {
+      const report = diagnoseStudioProject(tpl.files, { checkJsSyntax: checkJsSyntaxWithVm });
+      assert.equal(
+        report.ok,
+        true,
+        `Starter template "${key}" failed diagnostics: ${report.errors.join('; ')}`
+      );
+      const compiled = compileProjectToHtml(tpl.files, { title: tpl.label, withConsoleBridge: true });
+      const extracted = extractProjectFromHtml(compiled);
+      assert.equal(extracted.html, tpl.files.html, `HTML roundtrip mismatch for ${key}`);
+      assert.equal(extracted.css, tpl.files.css, `CSS roundtrip mismatch for ${key}`);
+      assert.equal(extracted.js, tpl.files.js, `JS roundtrip mismatch for ${key}`);
+    }
+  });
+
+  it('validates CompanionKit runtime includes 12 genre-matched themes, bestScore, and upgraded Deck/Worksheet helpers', () => {
+    const themeKeys = Object.keys(COMPANION_THEMES);
+    assert.equal(themeKeys.length, 12);
+    for (const key of themeKeys) {
+      const t = COMPANION_THEMES[key as keyof typeof COMPANION_THEMES];
+      assert.ok(t.mode === 'light' || t.mode === 'dark');
+      assert.ok(t.bestFor.length > 0);
+      assert.ok(t.radius.endsWith('px'));
+      assert.ok(t.fontDisplay.length > 0);
+    }
+
+    const runtimeMarkup = buildCompanionKitRuntimeScript();
+    const scriptMatch = runtimeMarkup.match(/<script[^>]*>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch && scriptMatch[1]);
+    const code = scriptMatch[1];
+
+    assert.match(code, /data-ck-qfb/);
+    assert.match(code, /e\.key==='Home'/);
+    assert.match(code, /data-ck-ws-paper-score/);
+    assert.match(code, /Array\.isArray\(it\.answer\)/);
+    assert.doesNotThrow(() => new vm.Script(code, { filename: 'companionKitRuntime.js' }));
+
+    const store = new Map<string, string>();
+    const sandbox: Record<string, unknown> = {
+      window: {
+        addEventListener: () => {},
+        localStorage: {
+          getItem: (k: string) => store.get(k) ?? null,
+          setItem: (k: string, v: string) => store.set(k, v),
+        },
+      },
+      document: {
+        documentElement: { style: { setProperty: () => {} } },
+        body: null,
+      },
+    };
+    vm.runInNewContext(code, sandbox, { filename: 'companionKitRuntime.js' });
+    const kit = (sandbox.window as {
+      CompanionKit: {
+        theme: { forActivity: (k: string) => string; catalog: () => Array<{ id: string }> };
+        game: { bestScore: (k: string) => { get: () => number; set: (v: number) => number } };
+      };
+    }).CompanionKit;
+    assert.equal(kit.theme.catalog().length, 12);
+    assert.equal(kit.theme.forActivity('arcade'), 'arcade-midnight');
+    assert.equal(kit.theme.forActivity('card'), 'tabletop-felt');
+    assert.equal(kit.theme.forActivity('science'), 'science-lab');
+    assert.equal(kit.theme.forActivity('retro'), 'retro-pixel');
+    assert.equal(kit.theme.forActivity('keynote'), 'solid-obsidian');
+    assert.equal(kit.theme.forActivity('worksheet'), 'paper-study');
+
+    const tracker = kit.game.bestScore('arcade-starter');
+    assert.equal(tracker.get(), 0);
+    assert.equal(tracker.set(42), 42);
+    assert.equal(tracker.get(), 42);
+  });
+
+  it('routes post-writing prompts cleanly and parses cross-tab <post_title>, <post_category>, <post_content> XML tags', () => {
+    assert.equal(
+      classifyTask({ prompt: 'Write a companion post for this game' }, true, false),
+      'post'
+    );
+    assert.equal(
+      classifyTask({ prompt: 'Write an article introducing the activity I just created' }, true, false),
+      'post'
+    );
+    assert.equal(
+      classifyTask({ prompt: 'Build a space shooter game and also write a post for it' }, true, false),
+      'build'
+    );
+
+    let postTitle = '';
+    let postCategory = '';
+    let postContent = '';
+    let capturedHtml = '';
+    const parser = new CodeStreamParser({
+      onFileComplete: (file, code) => {
+        if (file === 'html') capturedHtml = code;
+      },
+      onPostTitle: (t) => {
+        postTitle = t;
+      },
+      onPostCategory: (c) => {
+        postCategory = c;
+      },
+      onPostContentComplete: (md) => {
+        postContent = md;
+      },
+    });
+    parser.push(
+      '<file name="html"><canvas id="game"></canvas></file>\n' +
+        '<post_title>Orbital Catch — Play & Learn Guide</post_title>\n' +
+        '<post_category>Games</post_category>\n' +
+        '<post_content># Orbital Catch\n\nCatch falling stars and track your best score.\n</post_content>\n' +
+        '<summary>Built the game and drafted your companion post.</summary>'
+    );
+    parser.finish();
+
+    assert.equal(capturedHtml, '<canvas id="game"></canvas>');
+    assert.equal(postTitle, 'Orbital Catch — Play & Learn Guide');
+    assert.equal(postCategory, 'Games');
+    assert.match(postContent, /^# Orbital Catch/);
+  });
+
+  it('enforces Anti-AI-Slop rules, 12-theme matrix in build prompts, and exports new PPTX themes cleanly', async () => {
+    const buildPrompt = buildSystemPrompt('build', false);
+    assert.match(buildPrompt, /ANTI-AI-SLOP CONSTITUTION/);
+    assert.match(buildPrompt, /solid-obsidian/);
+    assert.match(buildPrompt, /arcade-midnight/);
+    assert.match(buildPrompt, /tabletop-felt/);
+    assert.match(buildPrompt, /retro-pixel/);
+    assert.match(buildPrompt, /nordic-studio/);
+    assert.match(buildPrompt, /science-lab/);
+
+    const postPrompt = buildSystemPrompt('post', false);
+    assert.match(postPrompt, /<post_title>/);
+    assert.match(postPrompt, /<post_category>/);
+    assert.match(postPrompt, /<post_content>/);
+
+    for (const theme of ['solid-obsidian', 'science-lab', 'nordic-studio', 'tabletop-felt', 'retro-pixel', 'arcade-midnight']) {
+      const clean = sanitizeDeckPayload({
+        title: `Deck ${theme}`,
+        theme,
+        slides: [{ layout: 'title', title: 'Cover', subtitle: 'Testing theme' }],
+      });
+      assert.ok(clean);
+      assert.equal(clean.theme, theme);
+    }
+    const pptx = await generatePptxBuffer({
+      title: 'Solid Obsidian Keynote',
+      theme: 'solid-obsidian',
+      slides: [{ layout: 'title', title: 'Keynote Cover', subtitle: 'Swiss precision deck' }],
+    });
+    assert.ok(pptx.buffer.length > 2000);
+  });
+});

@@ -60,8 +60,9 @@ export {
 } from './codeAgentSupport.ts';
 
 const MAX_CONTINUATION_PASSES = 3;
-const MAX_REPAIR_PASSES = 1;
-const MAX_REPAIR_OUTPUT_TOKENS = 2048;
+const MAX_REPAIR_PASSES = 2;
+const MAX_REPAIR_OUTPUT_TOKENS = 2560;
+const MAX_CONTINUATION_TAIL_CHARS = 8000;
 const PLACEHOLDER_STUB_RE =
   /(?:\/\/\s*(?:todo|fixme|placeholder|add more|repeat for|more slides|more levels|implement)|\.\.\.\s*(?:more|remaining)\s+(?:slides|questions|levels|items))/i;
 
@@ -100,7 +101,11 @@ export async function streamCodeStudioAgent(
   const hasAnyErrors =
     runtimeErrors.length > 0 || mergedDiagnostics.some((d) => d.severity === 'error');
   const kind = classifyTask(params, hasExisting, hasAnyErrors);
-  const activeModel = resolveAgentModelName('deepseek-flash', kind, params.model);
+  const activeModel = resolveAgentModelName(
+    'deepseek-flash',
+    kind === 'post' ? 'write' : kind,
+    params.model
+  );
   const edgeModelOverride = params.model || activeModel;
 
   let workingFiles: StudioProjectFiles = { ...baseFiles };
@@ -108,6 +113,9 @@ export async function streamCodeStudioAgent(
   const toolLog: StudioToolExecutionLog[] = [];
   const failedEdits: Array<{ file: StudioToolFile; search: string; replace: string }> = [];
   let suggestedTitle: string | undefined;
+  let postTitle: string | undefined;
+  let postCategory: string | undefined;
+  let postContent: string | undefined;
   let summaryText = '';
   let planStreamed = false;
   let planEnded = false;
@@ -224,6 +232,38 @@ export async function streamCodeStudioAgent(
       }
       onEvent({ type: 'file_update', file, content: '', detail, ok: true });
     },
+    onPostTitle: (t) => {
+      postTitle = t.replace(SURROUNDING_QUOTES_RE, '').trim();
+      if (postTitle) {
+        onEvent({ type: 'post_update', title: postTitle, streaming: true });
+      }
+    },
+    onPostCategory: (c) => {
+      postCategory = c.replace(SURROUNDING_QUOTES_RE, '').trim();
+      if (postCategory) {
+        onEvent({ type: 'post_update', category: postCategory, streaming: true });
+      }
+    },
+    onPostContentStart: () => {
+      onEvent({ type: 'tool_start', tool: 'write_post', label: 'Writing companion post…' });
+    },
+    onPostContentProgress: (contentSoFar) => {
+      postContent = contentSoFar;
+      onEvent({ type: 'post_update', title: postTitle, category: postCategory, content: contentSoFar, streaming: true });
+    },
+    onPostContentComplete: (content) => {
+      const cleaned = content.trim();
+      if (!cleaned) return;
+      const prevBody = params.postContext?.content || '';
+      postContent = cleaned;
+      const words = cleaned.split(/\s+/).filter(Boolean).length;
+      const detail = `write post (${words} words)`;
+      toolLog.push({ tool: 'create', file: 'html', ok: true, detail });
+      const diff = buildCompactDiff('Write Post', prevBody, cleaned, 'body');
+      changes.push(diff);
+      onEvent({ type: 'change_diff', change: diff });
+      onEvent({ type: 'post_update', title: postTitle, category: postCategory, content: cleaned, detail, streaming: false });
+    },
   });
 
   onEvent({
@@ -233,6 +273,8 @@ export async function streamCodeStudioAgent(
         ? `Diagnosing ${hasAnyErrors ? 'errors' : 'code'}…`
         : kind === 'chat'
         ? 'Thinking…'
+        : kind === 'post'
+        ? 'Writing companion post…'
         : kind === 'build'
         ? 'Designing project…'
         : 'Planning edit…',
@@ -247,26 +289,24 @@ export async function streamCodeStudioAgent(
     temperature: number
   ) => {
     const passResult = await streamEdgeDeepSeekChat(
-      {
-        system,
-        messages,
-        model: edgeModelOverride,
-        temperature,
-        maxOutputTokens,
-        abortSignal,
-      },
+      { system, messages, model: edgeModelOverride, temperature, maxOutputTokens, abortSignal },
       {
         onReasoningDelta: (rText) => {
           onEvent({ type: 'status', label: 'Reasoning…' });
           onEvent({ type: 'reasoning_delta', delta: rText });
         },
         onTextDelta: (delta) => {
-          rawOutputTail = (rawOutputTail + delta).slice(-1800);
-          parser.push(delta);
+          rawOutputTail = (rawOutputTail + delta).slice(-MAX_CONTINUATION_TAIL_CHARS);
+          // Chat mode is strictly read-only: never let Markdown code fences overwrite workspace files
+          if (kind === 'chat') {
+            summaryText += delta;
+            onEvent({ type: 'text_delta', delta });
+          } else {
+            parser.push(delta);
+          }
         },
       }
     );
-
     lastFinishReason = passResult.finishReason || lastFinishReason;
     totalUsage = {
       inputTokens: totalUsage.inputTokens + passResult.usage.inputTokens,
@@ -292,10 +332,11 @@ export async function streamCodeStudioAgent(
       cont < MAX_CONTINUATION_PASSES &&
       lastFinishReason === 'length' &&
       !abortSignal?.aborted &&
-      (parser.isInsideOpenBlock() || !summaryText.trim());
+      (kind === 'chat' ? !summaryText.trim() : parser.isInsideOpenBlock() || !summaryText.trim());
       cont++
     ) {
       onEvent({ type: 'status', label: `Continuing output (${cont + 1}/${MAX_CONTINUATION_PASSES})…` });
+      const openHint = kind === 'chat' ? '' : parser.getOpenBlockHint();
       await runPass(
         systemPrompt,
         [
@@ -303,15 +344,19 @@ export async function streamCodeStudioAgent(
           { role: 'assistant', content: rawOutputTail || '<plan>Continuing…</plan>' },
           {
             role: 'user',
-            content:
+            content: [
+              openHint,
               'Continue seamlessly from the exact character where you stopped. Do NOT repeat any code already written. Finish any remaining code, close all open XML tags, and end with <summary>.',
+            ]
+              .filter(Boolean)
+              .join('\n'),
           },
         ],
         maxBudget,
         0.15
       );
     }
-    parser.finish();
+    if (kind !== 'chat') parser.finish();
   } catch (err) {
     throw new Error(formatFriendlyAiError(err, activeModel));
   }
@@ -408,9 +453,12 @@ export async function streamCodeStudioAgent(
     /\b(updated|edited|changed|modified|added|fixed|replaced|implemented|refactored|building|built|creating|created|i'?ve\s+(?:updated|edited|added|fixed|changed|built|created)|i\s+have\s+(?:updated|edited|added|fixed|changed|built|created)|i'?m\s+(?:building|creating|updating|fixing|making))\b/i.test(
       summaryText
     );
+  const postChangedBeforeRecovery = Boolean(postTitle || postCategory || postContent);
   if (
     !preRecoveryChanged &&
+    !postChangedBeforeRecovery &&
     kind !== 'chat' &&
+    kind !== 'post' &&
     !abortSignal?.aborted &&
     (claimedEditInProse ||
       Boolean(params.selectedElement) ||
@@ -493,10 +541,12 @@ export async function streamCodeStudioAgent(
     }
   }
 
-  let changed =
+  const postChanged = Boolean(postTitle || postCategory || postContent);
+  let codeChanged =
     workingFiles.html !== baseFiles.html ||
     workingFiles.css !== baseFiles.css ||
     workingFiles.js !== baseFiles.js;
+  let changed = codeChanged || postChanged;
 
   // Completeness guard: if a fresh build left TODO/placeholder stubs in script.js, replace them cleanly
   if (
@@ -525,7 +575,7 @@ export async function streamCodeStudioAgent(
   }
 
   // Multi-pass V8 static verification & auto-repair across ALL 3 files (up to 2 repair passes)
-  if (changed && !abortSignal?.aborted) {
+  if (codeChanged && !abortSignal?.aborted) {
     onEvent({ type: 'status', label: 'Verifying syntax & game integrity…' });
     let report = diagnoseStudioProject(workingFiles, { checkJsSyntax: checkJsSyntaxWithVm });
     if (report.ok) {
@@ -533,10 +583,11 @@ export async function streamCodeStudioAgent(
       toolLog.push({ tool: 'read', file: 'js', ok: true, detail: okDetail });
       onEvent({ type: 'tool_done', tool: 'validate', ok: true, detail: okDetail });
     } else {
+      let prevRepairFailedCount = failedEdits.length;
       for (let pass = 1; pass <= MAX_REPAIR_PASSES && !report.ok && !abortSignal?.aborted; pass++) {
         onEvent({
           type: 'status',
-          label: `Surgical auto-fix (${report.errors.length} error${report.errors.length > 1 ? 's' : ''})…`,
+          label: `Surgical auto-fix (${report.errors.length} error${report.errors.length > 1 ? 's' : ''}${pass > 1 ? `, pass ${pass}` : ''})…`,
         });
         try {
           const errorContext = buildAgentErrorReport(workingFiles, [], report.diagnostics);
@@ -544,18 +595,23 @@ export async function streamCodeStudioAgent(
           for (const d of report.diagnostics) {
             if (d.severity !== 'error') continue;
             affectedFiles.add(d.file);
-            if (/missing from index\.html/i.test(d.message) || /DOM ID/i.test(d.message)) {
-              affectedFiles.add('html');
-            }
+            if (/missing from index\.html|DOM ID/i.test(d.message)) affectedFiles.add('html');
           }
           if (affectedFiles.size === 0) affectedFiles.add('js');
+
+          const missedRepairHints = failedEdits.slice(prevRepairFailedCount).map((fe, idx) => {
+            const closest = findClosestSnippetInFile(workingFiles[fe.file], fe.search, 4);
+            return closest
+              ? `Previous repair edit #${idx + 1} missed in ${FILE_LABEL[fe.file]}. Exact lines ${closest.startLine}-${closest.endLine}:\n${closest.snippet}`
+              : '';
+          }).filter(Boolean);
+          prevRepairFailedCount = failedEdits.length;
 
           const repairFileBlocks = Array.from(affectedFiles)
             .map((f) => {
               const raw = workingFiles[f].trim();
               if (!raw) return '';
-              // Only send the full file when it actually needs patching; cap tightly to save tokens.
-              const limit = f === 'html' ? 6000 : f === 'css' ? 5000 : 12000;
+              const limit = f === 'html' ? 6000 : f === 'css' ? 5000 : 14000;
               return `--- ${FILE_LABEL[f]} ---\n${raw.slice(0, limit)}`;
             })
             .filter(Boolean);
@@ -568,9 +624,12 @@ export async function streamCodeStudioAgent(
             '- Do NOT modify styles.css or unrelated code.',
             '',
             errorContext,
+            ...missedRepairHints,
             '',
             ...repairFileBlocks,
-          ].join('\n\n');
+          ]
+            .filter(Boolean)
+            .join('\n\n');
 
           allowFullFileWrites = false;
           await runPass(
@@ -594,30 +653,28 @@ export async function streamCodeStudioAgent(
       onEvent({ type: 'tool_done', tool: 'validate', ok: report.ok, detail });
     }
 
-    changed =
+    codeChanged =
       workingFiles.html !== baseFiles.html ||
       workingFiles.css !== baseFiles.css ||
       workingFiles.js !== baseFiles.js;
+    changed = codeChanged || postChanged;
   }
 
   const trimmedSummary = summaryText.trim();
   if (!trimmedSummary && !changed) {
     if (lastFinishReason === 'length') {
-      throw new Error(
-        `Model "${activeModel}" hit its ${maxBudget}-token output limit (${totalUsage.outputTokens} output tokens) before finishing. Try switching models or shortening your prompt.`
-      );
+      throw new Error(`Model "${activeModel}" hit its ${maxBudget}-token output limit (${totalUsage.outputTokens} output tokens) before finishing. Try switching models or shortening your prompt.`);
     }
-    throw new Error(
-      `The Supabase Edge AI model ("${activeModel}") returned an empty response. Verify your companion-deepseek-ai Edge Function and DeepSeek balance.`
-    );
+    throw new Error(`The Supabase Edge AI model ("${activeModel}") returned an empty response. Verify your companion-deepseek-ai Edge Function and DeepSeek balance.`);
   }
 
   const synthesizedSummary =
     changes.length > 0
-      ? `Updated ${changes.map((c) => `\`${c.label}\` (+${c.added}/-${c.removed})`).join(', ')}. Click Run to test the change and let me know what you'd like to tweak next.`
+      ? `Updated ${changes.map((c) => `\`${c.label}\` (+${c.added}/-${c.removed})`).join(', ')}.`
+      : postChanged
+      ? 'Drafted your companion post in the Write tab.'
       : 'Updated your Code Studio files. Let me know what you would like to change next!';
 
-  // Strict Honesty Guard: never tell the user "I'm building / I edited your files" if zero bytes changed!
   let finalSummary = trimmedSummary || synthesizedSummary;
   if (!changed && (kind === 'build' || failedEdits.length > 0 || (kind !== 'chat' && claimedEditInProse))) {
     finalSummary =
@@ -627,22 +684,16 @@ export async function streamCodeStudioAgent(
   }
 
   const result: CodeAgentResult = {
-    html: workingFiles.html,
-    css: workingFiles.css,
-    js: workingFiles.js,
-    summary: finalSummary,
-    title: suggestedTitle,
-    changed,
-    toolLog,
-    changes,
+    html: workingFiles.html, css: workingFiles.css, js: workingFiles.js,
+    summary: finalSummary, title: suggestedTitle || postTitle,
+    post: postChanged ? { title: postTitle, category: postCategory, content: postContent } : undefined,
+    changed, toolLog, changes,
     usage: totalUsage.totalTokens > 0 ? totalUsage : undefined,
   };
-
   onEvent({ type: 'done', result });
   return result;
 }
 
-/** Non-streaming wrapper for callers that expect a single JSON response. */
 export async function runCodeStudioAgent(params: CodeAgentRequest): Promise<CodeAgentResult> {
   return streamCodeStudioAgent(params, () => {});
 }

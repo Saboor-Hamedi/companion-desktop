@@ -684,6 +684,7 @@ export const api = {
         | 'text_delta'
         | 'tool_start'
         | 'file_update'
+        | 'post_update'
         | 'change_diff'
         | 'tool_done'
         | 'done'
@@ -693,6 +694,8 @@ export const api = {
       tool?: string;
       file?: 'html' | 'css' | 'js';
       content?: string;
+      title?: string;
+      category?: string;
       change?: {
         id: string;
         label: string;
@@ -713,6 +716,7 @@ export const api = {
         js: string;
         summary: string;
         title?: string;
+        post?: { title?: string; category?: string; content?: string };
         changed: boolean;
         toolLog: Array<{ tool: string; file: string; ok: boolean; detail: string }>;
         changes?: Array<{
@@ -735,6 +739,7 @@ export const api = {
     js: string;
     summary: string;
     title?: string;
+    post?: { title?: string; category?: string; content?: string };
     changed: boolean;
     toolLog: Array<{ tool: string; file: string; ok: boolean; detail: string }>;
     changes?: Array<{

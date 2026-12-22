@@ -36,6 +36,11 @@ export interface StreamParserCallbacks {
   onEditComplete?: (edit: ParsedEditBlock) => void;
   onEditMalformed?: (file: StudioToolFile, rawEdit: string) => void;
   onClearFile?: (file: StudioToolFile) => void;
+  onPostTitle?: (title: string) => void;
+  onPostCategory?: (category: string) => void;
+  onPostContentStart?: () => void;
+  onPostContentProgress?: (contentSoFar: string) => void;
+  onPostContentComplete?: (content: string) => void;
 }
 
 type ParserState =
@@ -44,6 +49,9 @@ type ParserState =
   | { mode: 'analysis' }
   | { mode: 'plan' }
   | { mode: 'summary' }
+  | { mode: 'post_title'; buf: string }
+  | { mode: 'post_category'; buf: string }
+  | { mode: 'post_content'; buf: string; lastEmitLen: number }
   | { mode: 'file'; file: StudioToolFile; buf: string; lastEmitLen: number }
   | { mode: 'fence'; file: StudioToolFile; buf: string; lastEmitLen: number }
   | { mode: 'edit'; file: StudioToolFile; buf: string };
@@ -86,6 +94,23 @@ export class CodeStreamParser {
     return this.state.mode !== 'root';
   }
 
+  /** Describes the currently open XML tag/file so continuation passes resume seamlessly. */
+  getOpenBlockHint(): string {
+    if (this.state.mode === 'file') {
+      return `Currently inside open <file name="${this.state.file}"> tag (${this.state.buf.split('\n').length} lines written so far). Continue the code and close with </file>.`;
+    }
+    if (this.state.mode === 'fence') {
+      return `Currently inside open fenced ${this.state.file} code block. Continue the code and close with \`\`\`.`;
+    }
+    if (this.state.mode === 'edit') {
+      return `Currently inside open <edit file="${this.state.file}"> tag. Finish <search>/<replace> and close with </edit>.`;
+    }
+    if (this.state.mode !== 'root') {
+      return `Currently inside open <${this.state.mode}> tag. Finish it and close with </${this.state.mode}>.`;
+    }
+    return '';
+  }
+
   /** Extracts search/replace pair from an `<edit>` body using XML tags or conflict markers. */
   private emitParsedEdit(file: StudioToolFile, rawEdit: string): void {
     const searchMatch = rawEdit.match(EDIT_SEARCH_TAG_RE);
@@ -124,6 +149,12 @@ export class CodeStreamParser {
       this.emitParsedEdit(this.state.file, this.state.buf);
     } else if (this.state.mode === 'title' && this.state.buf.trim()) {
       this.cb.onTitle?.(this.state.buf.trim());
+    } else if (this.state.mode === 'post_title' && this.state.buf.trim()) {
+      this.cb.onPostTitle?.(this.state.buf.trim());
+    } else if (this.state.mode === 'post_category' && this.state.buf.trim()) {
+      this.cb.onPostCategory?.(this.state.buf.trim());
+    } else if (this.state.mode === 'post_content' && this.state.buf.trim()) {
+      this.cb.onPostContentComplete?.(stripAccidentalFences(this.state.buf));
     }
     this.state = { mode: 'root' };
     this.buffer = '';
@@ -223,6 +254,13 @@ export class CodeStreamParser {
             this.state = { mode: 'plan' };
           } else if (tag === 'summary') {
             this.state = { mode: 'summary' };
+          } else if (tag === 'post_title') {
+            this.state = { mode: 'post_title', buf: '' };
+          } else if (tag === 'post_category') {
+            this.state = { mode: 'post_category', buf: '' };
+          } else if (tag === 'post_content') {
+            this.state = { mode: 'post_content', buf: '', lastEmitLen: 0 };
+            this.cb.onPostContentStart?.();
           } else if (tag === 'file' && fileAttr) {
             this.state = { mode: 'file', file: fileAttr, buf: '', lastEmitLen: 0 };
             this.cb.onFileStart?.(fileAttr);
@@ -265,6 +303,12 @@ export class CodeStreamParser {
           ? '</plan>'
           : this.state.mode === 'summary'
           ? '</summary>'
+          : this.state.mode === 'post_title'
+          ? '</post_title>'
+          : this.state.mode === 'post_category'
+          ? '</post_category>'
+          : this.state.mode === 'post_content'
+          ? '</post_content>'
           : this.state.mode === 'file'
           ? '</file>'
           : '</edit>';
@@ -283,6 +327,15 @@ export class CodeStreamParser {
           if (inner) this.cb.onPlanDelta?.(inner);
         } else if (this.state.mode === 'summary') {
           if (inner) this.cb.onSummaryDelta?.(inner);
+        } else if (this.state.mode === 'post_title') {
+          const pt = (this.state.buf + inner).trim();
+          if (pt) this.cb.onPostTitle?.(pt);
+        } else if (this.state.mode === 'post_category') {
+          const pc = (this.state.buf + inner).trim();
+          if (pc) this.cb.onPostCategory?.(pc);
+        } else if (this.state.mode === 'post_content') {
+          const fullPost = stripAccidentalFences(this.state.buf + inner);
+          this.cb.onPostContentComplete?.(fullPost);
         } else if (this.state.mode === 'file') {
           const full = stripAccidentalFences(this.state.buf + inner);
           this.cb.onFileComplete?.(this.state.file, full);
@@ -299,7 +352,12 @@ export class CodeStreamParser {
       const safe = this.buffer.slice(0, this.buffer.length - keepTail);
       this.buffer = this.buffer.slice(this.buffer.length - keepTail);
 
-      if (this.state.mode === 'title') {
+      if (
+        this.state.mode === 'title' ||
+        this.state.mode === 'post_title' ||
+        this.state.mode === 'post_category' ||
+        this.state.mode === 'edit'
+      ) {
         this.state.buf += safe;
       } else if (this.state.mode === 'analysis') {
         this.cb.onAnalysisDelta?.(safe);
@@ -307,14 +365,18 @@ export class CodeStreamParser {
         this.cb.onPlanDelta?.(safe);
       } else if (this.state.mode === 'summary') {
         this.cb.onSummaryDelta?.(safe);
+      } else if (this.state.mode === 'post_content') {
+        this.state.buf += safe;
+        if (this.state.buf.length - this.state.lastEmitLen >= 160) {
+          this.state.lastEmitLen = this.state.buf.length;
+          this.cb.onPostContentProgress?.(this.state.buf.replace(/^\n/, ''));
+        }
       } else if (this.state.mode === 'file') {
         this.state.buf += safe;
         if (this.state.buf.length - this.state.lastEmitLen >= 160) {
           this.state.lastEmitLen = this.state.buf.length;
           this.cb.onFileProgress?.(this.state.file, this.state.buf.replace(/^\n/, ''));
         }
-      } else if (this.state.mode === 'edit') {
-        this.state.buf += safe;
       }
     }
   }

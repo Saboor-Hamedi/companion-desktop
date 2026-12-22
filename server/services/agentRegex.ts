@@ -24,7 +24,15 @@ export const GREETING_ONLY_RE =
 
 /** Explicit user request to discard existing Code Studio files and build fresh from scratch. */
 export const REBUILD_FROM_SCRATCH_RE =
-  /\b(start over|from scratch|new game|new app|new project|rebuild from scratch|completely replace|rewrite everything|build a new)\b/i;
+  /\b(start over|from scratch|new game|new app|new project|new slide\s*deck|new deck|new presentation|new worksheet|new quiz|new website|rebuild from scratch|completely replace|rewrite everything|build a new|create a new|make a new)\b/i;
+
+/** Detects a request to generate a brand-new standalone deliverable (deck, worksheet, game, quiz, site) without referencing the current project. */
+export const FRESH_DELIVERABLE_BUILD_RE =
+  /^\s*(?:please\s+)?(?:build|create|make|generate|design)\s+(?:me\s+)?(?:an?\s+)?(?:\w+\s+){0,5}?(?:slide\s*deck|slides|presentation|powerpoint|pptx|worksheet|exam|handout|printable|flashcards?|quiz|runner|platformer|arcade|puzzle|memory\s+game|game|simulator|simulation|landing\s+page|website|calculator|timer|dashboard)\b/i;
+
+/** Detects references to modifying the currently open project so we don't mistakenly wipe it. */
+export const REFERENCES_EXISTING_PROJECT_RE =
+  /\b(this|current|existing|the\s+game|the\s+app|the\s+deck|the\s+slides?|the\s+worksheet|the\s+quiz|the\s+page|my\s+game|my\s+app|above|here|it)\b/i;
 
 /** Explicit user request to discard existing Write draft and write a fresh post from scratch. */
 export const REWRITE_DRAFT_FROM_SCRATCH_RE =
@@ -37,6 +45,10 @@ export const CLEAR_DRAFT_COMMAND_RE =
 /** Detects when a Code Studio prompt references the linked Write post/notes/material. */
 export const REFERENCES_POST_RE =
   /\b(post|article|notes?|material|content|draft|write tab|written|text|lesson|essay|blog|topic|story|quiz|questions?|flashcards?|vocab(?:ulary)?|words?|phrases?|chapter|summary|source|based on|my writing|from it|artikel|catatan|materi|tulisan|مقال|محتوى|ملاحظات|درس)\b/i;
+
+/** Detects when the user asks the Code Studio Agent to write/draft a companion post or article for the activity. */
+export const WRITE_POST_INTENT_RE =
+  /\b(?:write|draft|create|generate|compose|make|prepare)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?(?:companion\s+|launch\s+|blog\s+|lesson\s+|study\s+|teacher\s+|full\s+|matching\s+)?(?:post|article|blog|guide|write-?up|companion\s+guide)\b/i;
 
 /** Detects pure conversational questions / brainstorming that shouldn't mutate code or draft. */
 export const QUESTION_INTENT_RE =
@@ -90,12 +102,12 @@ export const ACCIDENTAL_FENCE_RE = /^```[a-zA-Z]*\n([\s\S]*?)\n```$/;
 export const DEBUG_INTENT_RE =
   /\b(fix|bug|bugs|error|errors|crash|crashing|broken|not working|doesn'?t work|won'?t start|won'?t run|freeze|stuck|nan|undefined|null|exception|debug|diagnose|repair|troubleshoot|glitch|black screen|blank screen)\b/i;
 
-/** Matches opening Code Studio XML tags (`<title>`, `<analysis>`, `<plan>`, `<summary>`, `<file>`, `<edit>`, `<clear>`). */
+/** Matches opening Code Studio XML tags (`<title>`, `<analysis>`, `<plan>`, `<summary>`, `<file>`, `<edit>`, `<clear>`, and companion post tags). */
 export const CODE_OPEN_XML_RE =
-  /<(title|analysis|plan|summary|file|edit|clear)(?:\s+[^>]*?(?:name|file|path|target)\s*=\s*\\?["']?([^"'\s/>\\]+)\\?["']?[^>]*|\s*?)(\/?)>/i;
+  /<(title|analysis|plan|summary|file|edit|clear|post_title|post_category|post_content)(?:\s+[^>]*?(?:name|file|path|target)\s*=\s*\\?["']?([^"'\s/>\\]+)\\?["']?[^>]*|\s*?)(\/?)>/i;
 
 /** Matches opening fenced code blocks (` ```html `, ` ```css `, ` ```js `, ` ```javascript `). */
-export const CODE_OPEN_FENCE_RE = /```(html|htm|css|js|javascript)\s*\n/i;
+export const CODE_OPEN_FENCE_RE = /```(html5?|htm|css|js|mjs|javascript)\s*\n/i;
 
 /** Matches closing fenced code blocks (`\n``` ` or ` ``` `). */
 export const CODE_CLOSE_FENCE_RE = /(?:^|\n)```(?:\s|$)/;

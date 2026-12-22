@@ -393,19 +393,35 @@ export function diagnoseStudioProject(
     }
   }
 
-  // 3) Cross-file DOM ID lookup checks with exact JS line numbers
+  // 3) Cross-file DOM ID lookup checks with exact JS line numbers (comment-safe & null-guard aware)
   if (js.trim()) {
+    // Strip // and /* */ comments while preserving exact newlines & character offsets
+    const jsNoComments = js.replace(
+      /\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g,
+      (token) =>
+        token.startsWith('//') || token.startsWith('/*')
+          ? token.replace(/[^\n]/g, ' ')
+          : token
+    );
+
     const idCallRe =
-      /(?:getElementById\(\s*['"]([A-Za-z0-9_-]+)['"]\s*\)|querySelector\(\s*['"]#([A-Za-z0-9_-]+)['"]\s*\))/g;
+      /(?:getElementById\(\s*['"]([A-Za-z0-9_-]+)['"]\s*\)|querySelector\(\s*['"]#([A-Za-z0-9_-]+)['"]\s*\)|(?:CompanionKit\.(?:deck|worksheet)|CompanionMascots)\.mount\(\s*['"]([A-Za-z0-9_-]+)['"])/g;
     const missingReported = new Set<string>();
     let match: RegExpExecArray | null;
-    while ((match = idCallRe.exec(js)) !== null) {
-      const id = match[1] || match[2];
+    while ((match = idCallRe.exec(jsNoComments)) !== null) {
+      const id = match[1] || match[2] || match[3];
       if (!id || missingReported.has(id)) continue;
+      // Skip explicitly optional-chained lookups like `document.getElementById('x')?.textContent`
+      const afterMatch = jsNoComments.slice(match.index + match[0].length, match.index + match[0].length + 4);
+      if (!match[3] && afterMatch.trimStart().startsWith('?.')) continue;
+      // Skip explicit `if (document.getElementById('x'))` presence checks
+      const beforeMatch = jsNoComments.slice(Math.max(0, match.index - 24), match.index);
+      if (!match[3] && /\bif\s*\(\s*!?\s*(?:document\.)?$/.test(beforeMatch)) continue;
+
       const inHtml = htmlIdMap.has(id);
       const createdInJs =
-        new RegExp(`\\.id\\s*=\\s*["'\`]${id}["'\`]`).test(js) ||
-        new RegExp(`id\\s*=\\s*["']${id}["']`).test(js);
+        new RegExp(`\\.id\\s*=\\s*["'\`]${id}["'\`]`).test(jsNoComments) ||
+        new RegExp(`id\\s*=\\s*["']${id}["']`).test(jsNoComments);
       if (!inHtml && !createdInJs) {
         missingReported.add(id);
         const loc = offsetToLineCol(js, match.index);

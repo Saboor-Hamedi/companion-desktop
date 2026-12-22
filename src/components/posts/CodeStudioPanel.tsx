@@ -76,6 +76,8 @@ export interface CodeStudioPanelProps {
   canUseAi: boolean;
   onChangeFiles: (next: StudioProjectFiles) => void;
   onSuggestTitle?: (suggestedTitle: string) => void;
+  onUpdatePost?: (patch: { title?: string; category?: string; content?: string }) => void;
+  onOpenWriteTab?: () => void;
   onCaptureCover: (dataUrl: string, auto: boolean) => void;
   onNotify: (title: string, message: string, variant?: 'success' | 'error' | 'info') => void;
 }
@@ -89,6 +91,8 @@ export function CodeStudioPanel({
   canUseAi,
   onChangeFiles,
   onSuggestTitle,
+  onUpdatePost,
+  onOpenWriteTab,
   onCaptureCover,
   onNotify,
 }: CodeStudioPanelProps) {
@@ -478,6 +482,18 @@ export function CodeStudioPanel({
                   updateAssistantMsg({ tools: [...liveTools] }, true);
                 }
               }
+            } else if (ev.type === 'post_update') {
+              onUpdatePost?.({
+                title: ev.title,
+                category: ev.category,
+                content: ev.content,
+              });
+              if (!ev.streaming && ev.detail) {
+                const pendingIdx = liveTools.findIndex((t) => t === 'writing companion post…');
+                if (pendingIdx !== -1) liveTools[pendingIdx] = ev.detail;
+                else liveTools.push(ev.detail);
+                updateAssistantMsg({ tools: [...liveTools] }, true);
+              }
             } else if (ev.type === 'change_diff' && ev.change) {
               liveChanges.push(ev.change);
               updateAssistantMsg({ changes: [...liveChanges] }, true);
@@ -513,12 +529,24 @@ export function CodeStudioPanel({
           css: result.css,
           js: result.js,
         };
-        const changed =
+        const codeChanged =
           anyChanged ||
-          result.changed ||
           finalFiles.html !== previousFiles.html ||
           finalFiles.css !== previousFiles.css ||
           finalFiles.js !== previousFiles.js;
+        const postUpdated = Boolean(
+          result.post && (result.post.title || result.post.category || result.post.content)
+        );
+        const changed = codeChanged || postUpdated || result.changed;
+
+        if (postUpdated && result.post) {
+          onUpdatePost?.(result.post);
+          onNotify(
+            'Write tab updated',
+            'Companion post drafted from this activity. Switch to Write to review or publish.',
+            'success'
+          );
+        }
 
         const finalChanges =
           liveChanges.length > 0
@@ -527,7 +555,7 @@ export function CodeStudioPanel({
             ? result.changes
             : [];
 
-        if (changed) {
+        if (codeChanged) {
           pushUndoSnapshot(previousFiles);
           saveCheckpoint(result.title || promptText, finalFiles);
           onChangeFiles(finalFiles);
@@ -575,18 +603,28 @@ export function CodeStudioPanel({
           result.toolLog.some((t) => !t.ok);
         updateAssistantMsg(
           {
-            text: result.summary || streamedText || (changed ? 'Updated your Code Studio files.' : ''),
+            text:
+              result.summary ||
+              streamedText ||
+              (postUpdated && !codeChanged
+                ? 'Drafted your companion post in the Write tab.'
+                : changed
+                ? 'Updated your Code Studio files.'
+                : ''),
             tools: finalTools,
             changes: finalChanges.length > 0 ? finalChanges : undefined,
-            badge: changed
-              ? opts?.mode === 'debug'
-                ? 'Fixed'
-                : 'Updated'
-              : hadFailedEdit
-              ? 'No changes'
-              : 'Replied',
+            badge:
+              postUpdated && !codeChanged
+                ? 'Post Drafted'
+                : changed
+                ? opts?.mode === 'debug'
+                  ? 'Fixed'
+                  : 'Updated'
+                : hadFailedEdit
+                ? 'No changes'
+                : 'Replied',
             usage: result.usage,
-            canRevert: changed,
+            canRevert: codeChanged,
           },
           true
         );
@@ -627,7 +665,9 @@ export function CodeStudioPanel({
       inspectMode,
       messages,
       onChangeFiles,
+      onNotify,
       onSuggestTitle,
+      onUpdatePost,
       postBody,
       preferences.aiModel,
       productType,
@@ -1188,11 +1228,11 @@ export function CodeStudioPanel({
                 ? totalFixableErrors > 0
                   ? ['Analyze and fix all terminal & compiler errors']
                   : [
-                      'Polish the visual design, typography & smooth animations',
-                      'Add responsive mobile touch controls & sound effects',
+                      'Write a companion post in the Write tab for this activity',
+                      'Polish the visual craft, typography & theme without AI slop',
                     ]
                 : title.trim() || postBody?.trim()
-                ? ['Build a playable game based on my Write post', ...CODE_SUGGESTIONS.slice(0, 2)]
+                ? ['Build an interactive activity based on my Write post', ...CODE_SUGGESTIONS.slice(0, 2)]
                 : CODE_SUGGESTIONS
             }
             generating={aiGenerating}
@@ -1214,7 +1254,19 @@ export function CodeStudioPanel({
                 {(title.trim() || postBody?.trim()) && (
                   <>
                     <span aria-hidden="true">·</span>
-                    <span>Post linked</span>
+                    {onOpenWriteTab ? (
+                      <button
+                        type="button"
+                        onClick={onOpenWriteTab}
+                        className="underline-offset-2 hover:underline"
+                        style={{ color: 'var(--text-primary)' }}
+                        title="Open Write tab to view or edit your post"
+                      >
+                        Post linked
+                      </button>
+                    ) : (
+                      <span>Post linked</span>
+                    )}
                   </>
                 )}
                 {totalFixableErrors > 0 && (

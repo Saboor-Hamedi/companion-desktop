@@ -9,6 +9,7 @@ import {
 } from './edgeDeepSeek.ts';
 import {
   CLEAR_DRAFT_COMMAND_RE,
+  EDIT_CONFLICT_MARKER_RE,
   EDIT_REPLACE_TAG_RE,
   EDIT_SEARCH_TAG_RE,
   GREETING_ONLY_RE,
@@ -19,18 +20,18 @@ import {
   SURROUNDING_QUOTES_RE,
   WRITE_OPEN_XML_RE,
 } from './agentRegex.ts';
-import { resolveAgentModelName } from './agentContextUtils.ts';
+import { compressConversationHistory, resolveAgentModelName } from './agentContextUtils.ts';
 import { formatFriendlyAiError, type AgentChangeDiff, type CodeAgentUsage } from './codeAgent.ts';
-import { compressConversationHistory } from './agentContextUtils.ts';
 import { buildCompactDiff } from './codeAgentSupport.ts';
 import { extractUrlsFromText, scrapeWebUrl } from './webScraper.ts';
 import { buildMascotAgentBrief } from '../../src/utils/mascots.ts';
+import { findClosestSnippetInFile } from '../../src/utils/studioTools.ts';
 
 const VALID_CATEGORIES = ['Study Notes', 'Discussion', 'Question', 'Resources', 'Tips'] as const;
 const MAX_HISTORY_TURNS = 6;
 const MAX_HISTORY_CHARS = 550;
 const MAX_CODE_SUMMARY_CHARS = 4000;
-const MAX_DRAFT_CONTEXT_CHARS = 12000;
+const MAX_DRAFT_CONTEXT_CHARS = 28000;
 const MAX_CONTINUATION_PASSES = 2;
 
 export interface WriteAgentRequest {
@@ -430,9 +431,10 @@ export async function streamWriteAgent(
           const rawEdit = state.buf + inner;
           const sm = rawEdit.match(EDIT_SEARCH_TAG_RE);
           const rm = rawEdit.match(EDIT_REPLACE_TAG_RE);
-          if (sm && rm) {
-            const search = sm[1].replace(/^\n/, '').replace(/\n$/, '');
-            const replace = rm[1].replace(/^\n/, '').replace(/\n$/, '');
+          const cm = !sm || !rm ? rawEdit.match(EDIT_CONFLICT_MARKER_RE) : null;
+          const search = sm && rm ? sm[1].replace(/^\n/, '').replace(/\n$/, '') : cm ? cm[1].replace(/^\n/, '').replace(/\n$/, '') : '';
+          const replace = sm && rm ? rm[1].replace(/^\n/, '').replace(/\n$/, '') : cm ? cm[2].replace(/^\n/, '').replace(/\n$/, '') : '';
+          if (search) {
             const prevContent = workingContent;
             const res = applyDraftEdit(workingContent, search, replace);
             if (res.ok) {
@@ -446,12 +448,10 @@ export async function streamWriteAgent(
             } else {
               failedEdits.push({ search, replace });
               tools.push('update draft section (target not found)');
-              onEvent({
-                type: 'tool_done',
-                detail: 'update draft section (target not found)',
-                ok: false,
-              });
+              onEvent({ type: 'tool_done', detail: 'update draft section (target not found)', ok: false });
             }
+          } else if (rawEdit.trim()) {
+            failedEdits.push({ search: rawEdit.slice(0, 600), replace: rawEdit.slice(0, 1200) });
           }
         }
         state = { mode: 'root' };
@@ -538,9 +538,14 @@ export async function streamWriteAgent(
           onEvent({ type: 'reasoning_delta', delta: rText });
         },
         onTextDelta: (delta) => {
-          rawOutputTail = (rawOutputTail + delta).slice(-1800);
-          buffer += delta;
-          drain(false);
+          rawOutputTail = (rawOutputTail + delta).slice(-6000);
+          if (kind === 'chat') {
+            summaryText += delta;
+            onEvent({ type: 'text_delta', delta });
+          } else {
+            buffer += delta;
+            drain(false);
+          }
         },
       }
     );
@@ -557,20 +562,14 @@ export async function streamWriteAgent(
   const systemPrompt = buildWriteSystemPrompt(kind, tone);
   const initialMessages = buildWriteMessages(params, kind, scrapedContext);
   try {
-    await runWritePass(
-      systemPrompt,
-      initialMessages,
-      maxBudget,
-      kind === 'edit' ? 0.35 : 0.6
-    );
+    await runWritePass(systemPrompt, initialMessages, maxBudget, kind === 'edit' ? 0.35 : 0.6);
 
-    // Seamless auto-continuation when the model hits max_tokens mid-draft
     for (
       let cont = 0;
       cont < MAX_CONTINUATION_PASSES &&
       lastFinishReason === 'length' &&
       !abortSignal?.aborted &&
-      (state.mode !== 'root' || !summaryText.trim());
+      (kind === 'chat' ? !summaryText.trim() : state.mode !== 'root' || !summaryText.trim());
       cont++
     ) {
       onEvent({ type: 'status', label: `Continuing draft (${cont + 1}/${MAX_CONTINUATION_PASSES})…` });
@@ -589,24 +588,26 @@ export async function streamWriteAgent(
         0.35
       );
     }
-    drain(true);
+    if (kind !== 'chat') drain(true);
   } catch (err) {
     throw new Error(formatFriendlyAiError(err, activeModel));
   }
 
-  // Automatic surgical retry if any <edit> block failed to match target text
+  // Automatic surgical retry with closest-snippet hints if any <edit> block failed
   if (failedEdits.length > 0 && !abortSignal?.aborted) {
     onEvent({ type: 'status', label: 'Retrying surgical edit…' });
     const retryCountBefore = failedEdits.length;
     try {
       const retryPrompt = [
         'One or more surgical <edit> blocks did not match the exact text in the current draft.',
-        'Do NOT rewrite the whole post. Re-emit ONLY corrected <edit><search>...</search><replace>...</replace></edit> blocks copying the EXACT verbatim text from the draft below:',
-        '',
-        ...failedEdits.map(
-          (fe, idx) => `Failed edit #${idx + 1} intended replacement:\n${fe.replace.slice(0, 1200)}`
-        ),
-        '',
+        'Re-emit ONLY corrected <edit><search>exact verbatim text copied below</search><replace>updated text</replace></edit> blocks:',
+        ...failedEdits.map((fe, idx) => {
+          const closest = findClosestSnippetInFile(workingContent, fe.search, 3);
+          return [
+            `Failed edit #${idx + 1} intended replacement:\n${fe.replace.slice(0, 1200)}`,
+            closest ? `CLOSEST ACTUAL LINES (lines ${closest.startLine}-${closest.endLine}):\n${closest.snippet}` : '',
+          ].filter(Boolean).join('\n');
+        }),
         `--- CURRENT DRAFT BODY ---\n${workingContent.slice(0, MAX_DRAFT_CONTEXT_CHARS)}`,
       ].join('\n\n');
       await runWritePass(
@@ -619,18 +620,16 @@ export async function streamWriteAgent(
     } catch {
       // Keep any edits that already succeeded
     }
-    if (failedEdits.length > retryCountBefore) {
-      failedEdits.splice(retryCountBefore);
-    }
+    if (failedEdits.length > retryCountBefore) failedEdits.splice(retryCountBefore);
   }
 
-  // Automatic apply recovery if model claimed an edit in prose without emitting XML tags
+  // Automatic apply recovery if model claimed an edit (or user selected a passage) without emitting XML tags
   const preRecoveryChanged = workingTitle !== baseTitle || workingContent !== baseContent;
   const claimedEditInProse =
     /\b(updated|edited|changed|modified|rewrote|polished|tightened|translated|added|fixed|i'?ve\s+(?:updated|edited|rewritten|polished|added)|i\s+have\s+(?:updated|edited|rewritten|polished|added))\b/i.test(
       summaryText
     );
-  if (!preRecoveryChanged && kind !== 'chat' && !abortSignal?.aborted && claimedEditInProse) {
+  if (!preRecoveryChanged && kind !== 'chat' && !abortSignal?.aborted && (claimedEditInProse || Boolean(params.selectedText?.trim()))) {
     onEvent({ type: 'status', label: 'Applying edits to draft…' });
     try {
       const applyPrompt = [

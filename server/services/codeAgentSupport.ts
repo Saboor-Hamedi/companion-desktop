@@ -24,10 +24,14 @@ import {
   findPromptMatchingLines,
   formatSelectedElementContext,
 } from './editContextHelper.ts';
-import { buildCompanionKitAgentBrief } from '../../src/utils/companionKit.ts';
+import {
+  buildAntiSlopCraftBrief,
+  buildCompanionKitAgentBrief,
+} from '../../src/utils/companionKit.ts';
 import { buildMascotAgentBrief } from '../../src/utils/mascots.ts';
 import {
   DEBUG_INTENT_RE,
+  FRESH_DELIVERABLE_BUILD_RE,
   GREETING_ONLY_RE,
   INJECTED_SCRIPT_SRC_RE,
   INJECTED_STYLE_LINK_RE,
@@ -38,7 +42,9 @@ import {
   QUESTION_INTENT_RE,
   REASONING_MODEL_RE,
   REBUILD_FROM_SCRATCH_RE,
+  REFERENCES_EXISTING_PROJECT_RE,
   REFERENCES_POST_RE,
+  WRITE_POST_INTENT_RE,
 } from './agentRegex.ts';
 
 export const MAX_HISTORY_TURNS = 6;
@@ -69,12 +75,19 @@ export interface CodeAgentRequest {
   selectedElement?: SelectedPreviewElement;
 }
 
+export interface CodeAgentPostUpdate {
+  title?: string;
+  category?: string;
+  content?: string;
+}
+
 export interface CodeAgentResult {
   html: string;
   css: string;
   js: string;
   summary: string;
   title?: string;
+  post?: CodeAgentPostUpdate;
   changed: boolean;
   toolLog: StudioToolExecutionLog[];
   changes?: AgentChangeDiff[];
@@ -103,6 +116,14 @@ export type CodeAgentStreamEvent =
       content: string;
       detail: string;
       ok: boolean;
+      streaming?: boolean;
+    }
+  | {
+      type: 'post_update';
+      title?: string;
+      category?: string;
+      content?: string;
+      detail?: string;
       streaming?: boolean;
     }
   | { type: 'change_diff'; change: AgentChangeDiff }
@@ -255,7 +276,7 @@ export const FILE_LABEL: Record<StudioToolFile, string> = {
   js: 'script.js',
 };
 
-export type TaskKind = 'chat' | 'debug' | 'edit' | 'build';
+export type TaskKind = 'chat' | 'debug' | 'edit' | 'build' | 'post';
 
 /** Exact V8 syntax parser (compiles only; never executes user code). */
 export function checkJsSyntaxWithVm(js: string): { message: string; line: number; column?: number } | null {
@@ -324,7 +345,23 @@ export function classifyTask(
   if (QUESTION_INTENT_RE.test(clean) && !MUTATION_VERB_RE.test(clean) && !DEBUG_INTENT_RE.test(clean)) {
     return 'chat';
   }
-  if (!hasExisting || REBUILD_FROM_SCRATCH_RE.test(clean)) return 'build';
+  const startsWithFreshBuild = FRESH_DELIVERABLE_BUILD_RE.test(clean);
+  const wantsFreshDeliverable =
+    REBUILD_FROM_SCRATCH_RE.test(clean) ||
+    (startsWithFreshBuild &&
+      (!REFERENCES_EXISTING_PROJECT_RE.test(clean) || WRITE_POST_INTENT_RE.test(clean)));
+  if (
+    hasExisting &&
+    WRITE_POST_INTENT_RE.test(clean) &&
+    !wantsFreshDeliverable &&
+    !startsWithFreshBuild &&
+    !DEBUG_INTENT_RE.test(clean)
+  ) {
+    return 'post';
+  }
+  if (!hasExisting || wantsFreshDeliverable) {
+    return 'build';
+  }
   if (DEBUG_INTENT_RE.test(clean) && (hasAnyErrors || !clean.endsWith('?'))) return 'debug';
   return 'edit';
 }
@@ -337,6 +374,7 @@ export function resolveTaskTokenBudget(kind: TaskKind, model: string): number {
   }
   const isReasoning = REASONING_MODEL_RE.test(model);
   if (kind === 'chat') return isReasoning ? 8192 : 4096;
+  if (kind === 'post') return isReasoning ? 16384 : 8192;
   if (kind === 'debug' || kind === 'edit') return isReasoning ? 24576 : 8192;
   return isReasoning ? 32768 : 8192;
 }
@@ -371,7 +409,7 @@ export function formatFriendlyAiError(err: unknown, modelName?: string): string 
     return 'AI rate limit reached. Wait a few seconds and try again.';
   }
   if (lower.includes('model not exist') || lower.includes('model_not_found') || lower.includes('does not exist')) {
-    return `The selected model ("${modelName || 'unknown'}") was rejected by DeepSeek. Switch to DeepSeek V3.2 or DeepSeek R1 in the composer dropdown.`;
+    return `The selected model ("${modelName || 'unknown'}") was rejected by DeepSeek. Switch to DeepSeek Flash or DeepSeek V4 Pro in the composer dropdown.`;
   }
   if (lower.includes('context_length') || lower.includes('maximum context') || lower.includes('max_tokens')) {
     return 'This request exceeded the model token limit. Try a shorter prompt or edit one file at a time.';
@@ -393,10 +431,9 @@ export function cleanInjectedHtmlTags(html: string): string {
 /** Builds a high-signal system prompt tailored to the task kind. */
 export function buildSystemPrompt(kind: TaskKind, hasAnyErrors: boolean): string {
   const linkedPostRule = [
-    'CONNECTED WRITE EDITOR (READ-ONLY CONTEXT):',
-    '- When [LINKED WRITE POST] is present, you can see the user’s article/notes.',
-    '- MATERIAL-TO-GAME RULE: When asked to create/adapt a game, quiz, or interactive tool from their post/notes, extract REAL concepts, terms, facts, formulas, or narrative directly from [LINKED WRITE POST] and preserve its language/direction (`dir="rtl"` for Arabic/Persian/Urdu).',
-    '- OWNERSHIP BOUNDARY: You ONLY edit Code Studio files (`index.html`, `styles.css`, `script.js`). Never overwrite or delete the user’s Write post.',
+    'CONNECTED WRITE EDITOR (TWO-WAY COLLABORATION):',
+    '- When [LINKED WRITE POST] is present, you can read the user’s article/notes to adapt them into interactive games, quizzes, decks, or worksheets (preserving language & `dir="rtl"` for Arabic/Persian/Urdu).',
+    '- WRITING POSTS FOR THE ACTIVITY: Whenever the user asks you to write, draft, or update a companion post/article/lesson guide for the current Code Studio activity (either alone OR alongside building/editing code), emit `<post_title>...</post_title>`, `<post_category>...</post_category>`, and `<post_content>clean Markdown body</post_content>`. That updates the Write tab directly! Do NOT overwrite the Write tab unless the user asked for a post/article/guide.',
   ].join('\n');
 
   const accuracyRule = [
@@ -408,10 +445,11 @@ export function buildSystemPrompt(kind: TaskKind, hasAnyErrors: boolean): string
 
   const mascotBrief = buildMascotAgentBrief('code');
   const companionKitBrief = buildCompanionKitAgentBrief();
+  const antiSlopBrief = buildAntiSlopCraftBrief();
 
   if (kind === 'chat') {
     return [
-      'You are the Companion Code Studio AI Agent (3 files: `index.html`, `styles.css`, `script.js`).',
+      'You are the Companion Code Studio AI Agent (3 files: `index.html`, `styles.css`, `script.js`, plus connected Write tab).',
       linkedPostRule,
       mascotBrief,
       companionKitBrief,
@@ -420,14 +458,31 @@ export function buildSystemPrompt(kind: TaskKind, hasAnyErrors: boolean): string
     ].join('\n');
   }
 
+  if (kind === 'post') {
+    return [
+      'You are the Companion Studio Editorial & Activity Writer.',
+      'Your mission: inspect the user’s current Code Studio activity (`index.html`, `styles.css`, `script.js`) and write a crisp, authentic, publication-ready companion post in the Write tab — ZERO generic AI fluff or emoji soup.',
+      'Include real details directly observed in the code: what the activity teaches or how the game plays, exact controls/shortcuts, scoring or learning objectives, and practical teacher/learner tips. Match the activity’s language (and `:::nuri[wave]` / `:::rafi[celebrate]` callouts only if the activity is a friendly kids/mascot lesson).',
+      'Do NOT modify `index.html`, `styles.css`, or `script.js` unless explicitly asked.',
+      '',
+      'OUTPUT FORMAT (strict XML tags, zero markdown fences around tags):',
+      '<plan>1 short friendly sentence saying what companion post you are writing for this activity.</plan>',
+      '<post_title>Clear, compelling post title</post_title>',
+      '<post_category>Interactive Lesson | Games | Study Notes | Cambridge | Templates</post_category>',
+      '<post_content>Complete, well-structured Markdown article (## headings, concise paragraphs, clean lists, no raw HTML boilerplate)</post_content>',
+      '<summary>1-2 sentences confirming the Write tab post is ready and inviting the user to open the Write tab or tweak it.</summary>',
+    ].join('\n');
+  }
+
   const gameEngineStandards = [
     'DELIVERABLE ARCHITECTURE & RUNTIME STANDARDS:',
     '- 3 files: `index.html` ("html", body markup only, NO `<link href="styles.css">` or `<script src="script.js">`), `styles.css` ("css", `box-sizing: border-box`, full-viewport `margin:0; width:100%; height:100%`), `script.js` ("js", 100% offline vanilla ES6+ JS, zero external CDNs).',
-    '- PRESENTATIONS / PPT / SLIDE DECKS: Always use `CompanionKit.deck.mount("app", { title, subtitle, author, theme, slides })` with 7–12 varied layouts (`title`, `bullets`, `two-column`, `stats`, `table`, `quote`, `quiz`, `summary`), crisp icons (`icon: "atom"` etc.), and teacher `notes`. Users get instant 16:9 presentation mode + real `.pptx` PowerPoint & PDF export.',
-    '- PRINTABLE WORKSHEETS / EXAMS / TEMPLATES: Always use `CompanionKit.worksheet.mount("app", { title, subject, stage, duration, instructions, theme, sections })` combining `callout`, `mcq`, `fill`, `matching`, `short-answer`, and `table` sections with full answer keys and clean A4 Print/PDF output.',
-    '- GAMES, QUIZZES & SIMULATIONS: Use `CompanionKit.theme.apply(...)` + `CompanionKit.ui` (HUD, Start/End/Pause modals) + `CompanionKit.fx` (Web Audio/confetti) + `CompanionKit.assets` (`drawBackdrop`, `drawSprite`, `icon`) + `CompanionKit.game` (`setupCanvas`, `loop`, `touchControls`). Keep clean `menu`/`playing`/`gameover` state machines with full state reset on replay and `e.preventDefault()` on Arrows/Space.',
+    '- PRESENTATIONS / PPT / SLIDE DECKS: Always use `CompanionKit.deck.mount("app", { title, subtitle, author, theme, slides })` with 7–12 varied layouts (`title`, `bullets`, `two-column`, `stats`, `table`, `quote`, `quiz`, `summary`), crisp icons, and teacher `notes`.',
+    '- PRINTABLE WORKSHEETS / EXAMS / TEMPLATES: Always use `CompanionKit.worksheet.mount("app", { title, subject, stage, duration, instructions, theme, sections })` combining `callout`, `mcq`, `fill`, `matching`, `short-answer`, and `table` sections with full answer keys.',
+    '- GAMES, QUIZZES & SIMULATIONS: Call `CompanionKit.theme.apply(...)` with the best-matching theme from the 12-theme catalog, plus `CompanionKit.ui`, `CompanionKit.fx`, `CompanionKit.assets`, and `CompanionKit.game`. Keep clean `menu`/`playing`/`gameover` state machines with full state reset on replay and `e.preventDefault()` on Arrows/Space.',
     '- LARGE MULTI-LEVEL / MULTI-LESSON BUILDS: Store levels, questions, or lessons in compact structured data arrays driven by ONE clean reusable renderer — never copy-paste repetitive blocks and never leave `// TODO` or `...more items` placeholders.',
-    '- Every DOM ID queried in `script.js` (`getElementById("X")`, `querySelector("#X")`) MUST match an exact `id="X"` present in `index.html` (or be null-guarded with `if (el)`). DOUBLE-CHECK every ID before closing `<file name="js">`.',
+    '- Every DOM ID queried in `script.js` (`getElementById("X")`, `querySelector("#X")`) MUST match an exact `id="X"` present in `index.html` (or be null-guarded with `if (el)`).',
+    antiSlopBrief,
     mascotBrief,
     companionKitBrief,
     '- Zero TODOs, zero undefined variables, every brace/quote closed.',
@@ -483,6 +538,7 @@ export function buildSystemPrompt(kind: TaskKind, hasAnyErrors: boolean): string
           '<file name="html">body markup only (no <link> or <script src> tags)</file>',
           '<file name="css">complete responsive styles</file>',
           '<file name="js">complete self-contained vanilla JS</file>',
+          'Optional (ONLY if the user also asked to write a companion post/article): <post_title>...</post_title><post_category>...</post_category><post_content>Markdown post body</post_content>',
           '<summary>Conversational Markdown (2-4 sentences): highlight the key features & controls, invite the user to playtest, and suggest 1-2 fun upgrades they can ask for next.</summary>',
         ];
 
@@ -505,7 +561,7 @@ export function buildSmartFileContext(
   kind: TaskKind,
   activeFile?: StudioToolFile
 ): string {
-  const isFullRead = kind === 'debug' || kind === 'chat';
+  const isFullRead = kind === 'debug' || kind === 'chat' || kind === 'post';
   const wantsCss = isFullRead || MENTIONS_CSS_RE.test(prompt);
   const wantsHtml = isFullRead || MENTIONS_HTML_RE.test(prompt);
   const wantsJs = isFullRead || MENTIONS_JS_RE.test(prompt);
@@ -578,7 +634,7 @@ export function buildUserMessages(
     );
   }
 
-  if (hasExisting && (kind === 'edit' || kind === 'debug' || kind === 'chat')) {
+  if (hasExisting && (kind === 'edit' || kind === 'debug' || kind === 'chat' || kind === 'post')) {
     if (params.selectedElement) {
       parts.push(formatSelectedElementContext(params.selectedElement, baseFiles));
     }
@@ -588,7 +644,11 @@ export function buildUserMessages(
     }
     const fileDump = buildSmartFileContext(baseFiles, params.prompt, kind, params.activeFile);
     if (fileDump) {
-      parts.push(`[CURRENT FILES — copy exact verbatim lines into <search>]\n${fileDump}`);
+      parts.push(
+        kind === 'post'
+          ? `[CURRENT ACTIVITY SOURCE — base the Write tab post on these real files]\n${fileDump}`
+          : `[CURRENT FILES — copy exact verbatim lines into <search>]\n${fileDump}`
+      );
     }
   }
 

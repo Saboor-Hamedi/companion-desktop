@@ -592,6 +592,12 @@ export function PostCreatorModal({
           onSuggestTitle={(suggested) => {
             if (!title.trim()) setTitle(suggested);
           }}
+          onUpdatePost={(patch) => {
+            if (typeof patch.title === 'string' && patch.title.trim()) setTitle(patch.title.trim());
+            if (typeof patch.category === 'string' && patch.category.trim()) setCategory(patch.category.trim());
+            if (typeof patch.content === 'string') setContent(patch.content);
+          }}
+          onOpenWriteTab={() => selectTab('write')}
           onCaptureCover={handleCaptureCover}
           onNotify={notify}
         />
