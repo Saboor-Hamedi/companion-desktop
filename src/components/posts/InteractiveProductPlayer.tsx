@@ -68,7 +68,9 @@ export function InteractiveProductPlayer({
   const [cinemaOpen, setCinemaOpen] = useState(false);
   const [cinemaClosing, setCinemaClosing] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [exportStatus, setExportStatus] = useState<{ kind: 'loading' | 'ok' | 'error'; text: string } | null>(null);
   const closeTimerRef = useRef<number | null>(null);
+  const exportTimerRef = useRef<number | null>(null);
 
   const openCinema = () => {
     if (closeTimerRef.current) {
@@ -92,6 +94,7 @@ export function InteractiveProductPlayer({
   useEffect(() => {
     return () => {
       if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+      if (exportTimerRef.current) window.clearTimeout(exportTimerRef.current);
     };
   }, []);
 
@@ -113,9 +116,23 @@ export function InteractiveProductPlayer({
 
   const iframeRenderUrl = toAbsoluteApiUrl(loadedAccess?.renderUrl);
 
-  // Bridge speechSynthesis calls from inside the sandboxed lesson iframe to
-  // Companion's Neural Edge TTS endpoint so flashcards & Iqra lessons sound natural.
+  // Bridge speechSynthesis, .pptx export, and Print/PDF calls from inside the
+  // sandboxed interactive iframe to Companion's host capabilities.
   useEffect(() => {
+    const showExportStatus = (kind: 'loading' | 'ok' | 'error', text: string, autoClearMs = 3500) => {
+      if (exportTimerRef.current) {
+        window.clearTimeout(exportTimerRef.current);
+        exportTimerRef.current = null;
+      }
+      setExportStatus({ kind, text });
+      if (kind !== 'loading' && autoClearMs > 0) {
+        exportTimerRef.current = window.setTimeout(() => {
+          setExportStatus(null);
+          exportTimerRef.current = null;
+        }, autoClearMs);
+      }
+    };
+
     const stopBridgeAudio = () => {
       if (bridgeAudioRef.current) {
         bridgeAudioRef.current.pause();
@@ -136,8 +153,45 @@ export function InteractiveProductPlayer({
         text?: string;
         lang?: string;
         rate?: number;
+        deck?: unknown;
       } | null;
-      if (!msg || msg.type !== 'companion:tts') return;
+      if (!msg || typeof msg.type !== 'string') return;
+
+      if (msg.type === 'companion:export-print') {
+        try {
+          frameRef.current.contentWindow?.focus();
+          frameRef.current.contentWindow?.print();
+        } catch {
+          showExportStatus('error', 'Use your browser Print menu (Ctrl/Cmd+P) to save as PDF.');
+        }
+        return;
+      }
+
+      if (msg.type === 'companion:export-pptx' && msg.deck && typeof msg.deck === 'object') {
+        showExportStatus('loading', 'Generating PowerPoint (.pptx)…', 0);
+        api
+          .exportPptx(msg.deck as Record<string, unknown>)
+          .then(({ blob, filename }) => {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+            showExportStatus('ok', `Downloaded ${filename}`);
+          })
+          .catch((err) => {
+            showExportStatus(
+              'error',
+              err instanceof Error ? err.message : 'Sign in to export PowerPoint (.pptx).'
+            );
+          });
+        return;
+      }
+
+      if (msg.type !== 'companion:tts') return;
 
       if (msg.action === 'cancel') {
         stopBridgeAudio();
@@ -382,6 +436,25 @@ export function InteractiveProductPlayer({
               </button>
             </div>
 
+            {exportStatus && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="absolute top-3 right-3 z-20 inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium text-white backdrop-blur-md"
+                style={{
+                  backgroundColor:
+                    exportStatus.kind === 'error'
+                      ? 'rgba(185, 28, 28, 0.88)'
+                      : exportStatus.kind === 'ok'
+                        ? 'rgba(15, 118, 110, 0.88)'
+                        : 'rgba(15, 23, 42, 0.82)',
+                }}
+              >
+                {exportStatus.kind === 'loading' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>{exportStatus.text}</span>
+              </div>
+            )}
+
             {/* Full-viewport 100% edge-to-edge borderless game/lesson canvas */}
             <div className="relative h-full w-full overflow-hidden bg-[#07090D]">
               {interactiveAssets.length > 0 ? (
@@ -397,7 +470,7 @@ export function InteractiveProductPlayer({
                     title={loadedAccess.label}
                     src={iframeRenderUrl}
                     allow="autoplay; fullscreen"
-                    sandbox="allow-scripts allow-forms allow-pointer-lock"
+                    sandbox="allow-scripts allow-forms allow-pointer-lock allow-modals"
                     referrerPolicy="no-referrer"
                     className="h-full w-full border-0 bg-white"
                   />
@@ -408,7 +481,7 @@ export function InteractiveProductPlayer({
                     title={loadedAccess.label}
                     srcDoc={prepareSandboxedHtml(loadedAccess.html)}
                     allow="autoplay; fullscreen"
-                    sandbox="allow-scripts allow-forms allow-pointer-lock"
+                    sandbox="allow-scripts allow-forms allow-pointer-lock allow-modals"
                     referrerPolicy="no-referrer"
                     className="h-full w-full border-0 bg-white"
                   />

@@ -878,4 +878,31 @@ export const api = {
       body: JSON.stringify({ url }),
     });
   },
+
+  async exportPptx(deck: Record<string, unknown>): Promise<{ blob: Blob; filename: string }> {
+    const base = resolveApiBaseUrl();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (memoryToken) headers.Authorization = `Bearer ${memoryToken}`;
+    const res = await fetch(`${base}/api/studio/export-pptx`, {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify(deck),
+    });
+    if (!res.ok) {
+      let msg = `Export failed (HTTP ${res.status})`;
+      try {
+        const body = (await res.json()) as { error?: string };
+        if (body?.error) msg = body.error;
+      } catch {
+        // ignore non-JSON body
+      }
+      throw new Error(msg);
+    }
+    const cd = res.headers.get('Content-Disposition') || '';
+    const match = cd.match(/filename="([^"]+)"/i);
+    const filename = match?.[1] || 'presentation.pptx';
+    const blob = await res.blob();
+    return { blob, filename };
+  },
 };

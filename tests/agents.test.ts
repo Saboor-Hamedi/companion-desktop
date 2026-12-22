@@ -25,6 +25,11 @@ import {
 } from '../server/services/editContextHelper.ts';
 import { applyDraftEdit } from '../server/services/writeAgent.ts';
 import {
+  generatePptxBuffer,
+  sanitizeDeckPayload,
+  toSafePptxFilename,
+} from '../server/services/pptxExporter.ts';
+import {
   applyStudioToolCalls,
   findClosestSnippetInFile,
 } from '../src/utils/studioTools.ts';
@@ -573,5 +578,90 @@ describe('Code Studio Diff & Intent Classification', () => {
     const extracted = extractProjectFromHtml(studioHtml);
     assert.doesNotMatch(extracted.js, /companion:inspect-mode/);
     assert.match(extracted.js, /getElementById\("startBtn"\)/);
+  });
+
+  it('validates deck payloads, generates real PPTX ZIP buffers, and runs CompanionKit deck/worksheet/assets modules', async () => {
+    // Filename sanitization blocks path traversal and unsafe header chars
+    assert.equal(toSafePptxFilename('../../../etc/passwd'), 'etc-passwd.pptx');
+    assert.equal(toSafePptxFilename('Cambridge Stage 6: Forces & Motion!'), 'cambridge-stage-6-forces-motion.pptx');
+    assert.equal(toSafePptxFilename('   '), 'presentation.pptx');
+
+    // Payload sanitizer rejects empty decks and normalizes valid slides
+    assert.equal(sanitizeDeckPayload({ title: 'Empty', slides: [] }), null);
+    assert.equal(sanitizeDeckPayload(null), null);
+
+    const validDeck = sanitizeDeckPayload({
+      title: 'Cambridge Primary Science: States of Matter',
+      subtitle: 'Stage 5 Interactive Classroom Deck',
+      author: 'Dr. Amina',
+      theme: 'slate-pro',
+      slides: [
+        { layout: 'title', kicker: 'UNIT 3', title: 'States of Matter', subtitle: 'Solids, Liquids & Gases' },
+        { layout: 'bullets', title: 'Key Properties', bullets: ['Solids keep a fixed shape', 'Liquids flow to fit containers', 'Gases expand to fill space'], notes: 'Ask students for classroom examples.' },
+        { layout: 'two-column', title: 'Heating vs Cooling', leftTitle: 'Heating', leftItems: ['Melting', 'Evaporation'], rightTitle: 'Cooling', rightItems: ['Freezing', 'Condensation'] },
+        { layout: 'stats', title: 'Water Benchmarks', stats: [{ value: '0°C', label: 'Freezing Point' }, { value: '100°C', label: 'Boiling Point' }] },
+        { layout: 'table', title: 'Comparison', headers: ['State', 'Shape', 'Volume'], rows: [['Solid', 'Fixed', 'Fixed'], ['Liquid', 'Variable', 'Fixed']] },
+        { layout: 'quote', quote: 'Observation is the first step of every great experiment.', attribution: 'Science Lab Guide' },
+        { layout: 'quiz', title: 'Quick Check', question: 'At what temperature does pure water boil at sea level?', choices: ['50°C', '80°C', '100°C', '120°C'], answerIndex: 2, explanation: 'Pure water boils at 100°C at standard atmospheric pressure.' },
+        { layout: 'summary', title: 'Lesson Recap', bullets: ['Matter exists in three main states', 'Heat energy drives state changes'] },
+      ],
+    });
+    assert.ok(validDeck);
+    assert.equal(validDeck.slides.length, 8);
+    assert.equal(validDeck.theme, 'slate-pro');
+
+    const pptx = await generatePptxBuffer(validDeck);
+    assert.equal(pptx.filename, 'cambridge-primary-science-states-of-matter.pptx');
+    assert.ok(Buffer.isBuffer(pptx.buffer));
+    assert.ok(pptx.buffer.length > 5000);
+    // Valid OOXML .pptx is a ZIP archive starting with 'PK' (0x50, 0x4B)
+    assert.equal(pptx.buffer[0], 0x50);
+    assert.equal(pptx.buffer[1], 0x4b);
+
+    // Verify CompanionKit.deck, CompanionKit.worksheet, and CompanionKit.assets compile & run in V8
+    const runtimeMarkup = buildCompanionKitRuntimeScript();
+    const scriptMatch = runtimeMarkup.match(/<script[^>]*>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch && scriptMatch[1]);
+    const sandbox: Record<string, unknown> = {
+      window: { addEventListener: () => {} } as Record<string, unknown>,
+      document: {
+        documentElement: { style: { setProperty: () => {} } },
+        body: null,
+      },
+    };
+    vm.runInNewContext(scriptMatch[1], sandbox, { filename: 'companionKitFull.js' });
+    const kit = (sandbox.window as {
+      CompanionKit?: {
+        deck?: { mount: (...args: unknown[]) => unknown };
+        worksheet?: { mount: (...args: unknown[]) => unknown };
+        assets?: {
+          icon: (name: string, opts?: Record<string, unknown>) => string;
+          list: () => string[];
+          drawBackdrop: (...args: unknown[]) => void;
+          drawSprite: (...args: unknown[]) => void;
+        };
+      };
+    }).CompanionKit;
+    assert.ok(kit?.deck && typeof kit.deck.mount === 'function');
+    assert.ok(kit?.worksheet && typeof kit.worksheet.mount === 'function');
+    assert.ok(kit?.assets && typeof kit.assets.icon === 'function');
+    assert.ok(kit.assets.list().length >= 20);
+    const flaskSvg = kit.assets.icon('flask', { size: 28, color: '#2563eb' });
+    assert.match(flaskSvg, /^<svg[^>]+viewBox="0 0 24 24"/);
+
+    // Verify new Slide Deck and Printable Worksheet starter templates compile & extract cleanly
+    for (const tpl of [STARTER_TEMPLATES.slideDeck, STARTER_TEMPLATES.worksheet]) {
+      const compiled = compileProjectToHtml(tpl.files, { title: tpl.label });
+      assert.match(compiled, /window\.CompanionKit=/);
+      const extracted = extractProjectFromHtml(compiled);
+      assert.doesNotMatch(extracted.js, /window\.CompanionKit=/);
+      assert.ok(extracted.js.includes('CompanionKit.deck.mount') || extracted.js.includes('CompanionKit.worksheet.mount'));
+    }
+
+    // Verify system prompt teaches CompanionKit.deck, CompanionKit.worksheet, and CompanionKit.assets
+    const buildPrompt = buildSystemPrompt('build', false);
+    assert.match(buildPrompt, /CompanionKit\.deck\.mount/);
+    assert.match(buildPrompt, /CompanionKit\.worksheet\.mount/);
+    assert.match(buildPrompt, /CompanionKit\.assets/);
   });
 });

@@ -59,5 +59,16 @@ export function buildCompanionKitAgentBrief(): string {
     '  * `const loop = CompanionKit.game.loop((dt) => { ... }); loop.start();` (clamped `dt`, `.pause()`, `.resume()`, `.stop()`).',
     '  * `CompanionKit.game.touchControls({ mode: "jump" | "lr" | "lr-jump", actionLabel: "JUMP", onLeft, onRight, onAction });`',
     '  * `const best = CompanionKit.game.saveBest("my-app-id", score, stars);` / `CompanionKit.game.loadBest("my-app-id")`.',
+    '- **Interactive Slide Decks with Real `.pptx` & PDF Export (`CompanionKit.deck`)** — ALWAYS use this whenever the user asks for a PowerPoint, PPT, presentation, lecture deck, or lesson slides:',
+    '  * `CompanionKit.deck.mount("app", { title, subtitle, author, theme: "slate-pro"|"paper-study"|"mint-garden"|"lantern-night", slides: [...] });`',
+    '  * Built-in 16:9 stage, keyboard nav, Slides overview grid, speaker `notes`, interactive quiz slides, **Print / PDF**, and **Export `.pptx`** (downloads a real editable PowerPoint file!).',
+    '  * Supported slide `layout`s: `"title"`, `"bullets"`, `"two-column"` (`leftTitle`, `leftItems`, `rightTitle`, `rightItems`), `"comparison"`, `"stats"` (`stats: [{ value, label }]`), `"table"` (`table: { headers, rows }`), `"quote"` (`quote`, `attribution`), `"quiz"` (`question`, `options`, `answer`), `"summary"`. Optional `kicker`, `icon`, `notes`.',
+    '- **Printable & Auto-Graded Worksheets / Exams (`CompanionKit.worksheet`)** — ALWAYS use this whenever the user asks for a printable worksheet, Cambridge test paper, exam template, homework sheet, or rubric:',
+    '  * `CompanionKit.worksheet.mount("app", { title, subject, stage, duration, instructions, theme: "paper-study"|"slate-pro", sections: [...] });`',
+    '  * Built-in **Check Answers**, **Answer Key** teacher toggle, **Reset**, and clean A4 **Print / PDF** formatting.',
+    '  * Section `type`s: `"callout"` (`body`), `"mcq"` (`items: [{ prompt, options, answer, explanation }]`), `"fill"` (`items: [{ prompt, answer }]`), `"matching"` (`pairs: [{ left, right }]`), `"short-answer"` (`items: [{ prompt, answer }]`), `"table"` (`table: { headers, rows }`).',
+    '- **Vector Icons, Sprites & Scene Backdrops (`CompanionKit.assets`)** — use for crisp offline visuals instead of rough hand-drawn shapes:',
+    '  * `CompanionKit.assets.icon("atom"|"dna"|"microscope"|"planet"|"rocket"|"flask"|"book"|"compass"|"globe"|"calculator"|"trophy"|"star"|"heart"|"shield"|"gem"|"coin"|"lightning"|"flame"|"leaf"|"sun"|"moon"|"clock"|"crown"|"target", { size: 24, color })` → crisp SVG.',
+    '  * Canvas helpers: `CompanionKit.assets.drawBackdrop(ctx, w, h, "meadow"|"space"|"desert"|"lab"|"classroom")` and `CompanionKit.assets.drawSprite(ctx, "star"|"gem"|"coin"|"heart"|"planet", x, y, size, { color })`.',
   ].join('\n');
 }

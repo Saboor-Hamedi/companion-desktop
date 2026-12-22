@@ -15,10 +15,12 @@ import {
   ChevronDown,
   ChevronUp,
   Eye,
+  FileText,
   Gamepad2,
   Globe,
   MoreHorizontal,
   PanelRightOpen,
+  Presentation,
   Redo2,
   Search,
   Sparkles,
@@ -551,6 +553,42 @@ export function CodeEditorPane({
                     <div className="font-medium leading-tight">Arcade Game</div>
                     <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
                       Delta-timed canvas engine
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setTemplatesOpen(false);
+                    onLoadStarter('slideDeck');
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-left text-[11px] transition-colors hover:bg-[var(--bg-muted)]"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <Presentation className="h-3.5 w-3.5 shrink-0" style={{ color: '#2563eb' }} />
+                  <div className="min-w-0">
+                    <div className="font-medium leading-tight">Slide Deck (PPTX)</div>
+                    <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
+                      Interactive + real .pptx export
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setTemplatesOpen(false);
+                    onLoadStarter('worksheet');
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-left text-[11px] transition-colors hover:bg-[var(--bg-muted)]"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <FileText className="h-3.5 w-3.5 shrink-0" style={{ color: '#0f766e' }} />
+                  <div className="min-w-0">
+                    <div className="font-medium leading-tight">Printable Worksheet</div>
+                    <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
+                      Auto-graded + A4 PDF print
                     </div>
                   </div>
                 </button>

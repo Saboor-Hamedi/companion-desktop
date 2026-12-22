@@ -21,6 +21,7 @@ import {
 } from './server/routes/payments.ts';
 import { postsRouter } from './server/routes/posts.ts';
 import { searchRouter } from './server/routes/search.ts';
+import { studioRouter } from './server/routes/studio.ts';
 import { ttsRouter } from './server/routes/tts.ts';
 import { repository } from './server/db/repository.ts';
 import { supportsAssetsTable } from './server/services/assets.ts';
@@ -186,6 +187,7 @@ async function startServer() {
   app.use('/api/admin', adminRouter);
   app.use('/api/ai', aiRouter);
   app.use('/api/search', searchRouter);
+  app.use('/api/studio', studioRouter);
   app.use('/api/tts', ttsRouter);
   app.use('/api/downloads', downloadsRouter);
 

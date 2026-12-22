@@ -17,7 +17,7 @@ export const EMPTY_STUDIO_FILES: StudioProjectFiles = {
   js: '',
 };
 
-export type StarterTemplateKey = 'kidsQuiz' | 'game' | 'website';
+export type StarterTemplateKey = 'kidsQuiz' | 'game' | 'slideDeck' | 'worksheet' | 'website';
 
 /** Built-in starter projects for quick kids quiz, game, and interactive website prototyping. */
 export const STARTER_TEMPLATES: Record<
@@ -595,6 +595,61 @@ let count = 0;
 btn.addEventListener('click', () => {
   count += 1;
   btn.textContent = 'Clicks: ' + count;
+});`,
+    },
+  },
+  slideDeck: {
+    label: 'Slide Deck (PPTX)',
+    files: {
+      html: `<div id="app"></div>`,
+      css: `html, body, #app { margin: 0; width: 100%; height: 100%; }`,
+      js: `CompanionKit.deck.mount('app', {
+  title: 'Photosynthesis & Plant Energy',
+  subtitle: 'Cambridge Lower Secondary Science · Stage 7',
+  author: 'Companion Learning Studio',
+  theme: 'slate-pro',
+  slides: [
+    { layout: 'title', kicker: 'Cambridge Science · Unit 1', title: 'Photosynthesis & Plant Energy', subtitle: 'How leaves convert sunlight, water, and carbon dioxide into chemical energy.', notes: 'Introduce the learning objective and ask students what plants need to grow.' },
+    { layout: 'bullets', kicker: 'Core Process', icon: 'leaf', title: 'What Happens Inside the Leaf?', bullets: ['Chlorophyll absorbs light energy inside leaf chloroplasts.', 'Roots transport water upward through xylem vessels.', 'Carbon dioxide enters microscopic pores called stomata.', 'Glucose stores energy and oxygen is released into the air.'], notes: 'Emphasize the three inputs and two outputs.' },
+    { layout: 'two-column', kicker: 'Equation Breakdown', icon: 'flask', title: 'Inputs vs Outputs', leftTitle: 'Reactants (Inputs)', leftItems: ['Carbon dioxide (CO₂)', 'Water (H₂O)', 'Light energy'], rightTitle: 'Products (Outputs)', rightItems: ['Glucose (C₆H₁₂O₆)', 'Oxygen (O₂)', 'Stored starch in leaves'] },
+    { layout: 'stats', kicker: 'Key Figures', icon: 'sun', title: 'Why Photosynthesis Matters', stats: [{ value: '70%', label: 'Earth oxygen from marine & land photosynthesizers' }, { value: '6 CO₂', label: 'Molecules needed per glucose molecule' }, { value: '25°C', label: 'Typical optimum temperature range' }] },
+    { layout: 'quiz', kicker: 'Check Understanding', title: 'Quick Classroom Check', question: 'Which pigment inside plant cells captures light energy?', options: ['Hemoglobin', 'Chlorophyll', 'Keratin', 'Glucose'], answer: 1, notes: 'Click option B live during class to show instant feedback.' },
+    { layout: 'summary', kicker: 'Recap', icon: 'book', title: 'Key Takeaways', bullets: ['Photosynthesis occurs in chloroplasts using light energy.', 'Light intensity, CO₂ concentration, and temperature affect the rate.', 'Click Export .pptx above to download this deck for PowerPoint.'] },
+  ],
+});`,
+    },
+  },
+  worksheet: {
+    label: 'Printable Worksheet',
+    files: {
+      html: `<div id="app"></div>`,
+      css: `html, body { margin: 0; width: 100%; min-height: 100%; }`,
+      js: `CompanionKit.worksheet.mount('app', {
+  title: 'Cambridge Mathematics: Fractions & Ratios',
+  subject: 'Mathematics',
+  stage: 'Stage 6',
+  duration: '20 min',
+  theme: 'paper-study',
+  instructions: 'Answer each question below. Click Check Answers for instant scoring or Print / PDF for a classroom handout.',
+  sections: [
+    { type: 'callout', title: 'Key Formula', body: 'Equivalent fractions are created by multiplying or dividing both numerator and denominator by the same non-zero number.' },
+    { type: 'mcq', title: 'Section A — Multiple Choice', items: [
+      { prompt: 'Which fraction is equivalent to 3/4?', options: ['6/10', '9/12', '12/18', '5/8'], answer: 1, explanation: 'Multiply numerator and denominator by 3: 3×3 / 4×3 = 9/12.' },
+      { prompt: 'Simplify the ratio 12 : 18 to its simplest form.', options: ['2 : 3', '3 : 4', '4 : 6', '6 : 9'], answer: 0, explanation: 'Divide both sides by 6.' },
+    ] },
+    { type: 'fill', title: 'Section B — Fill in the Blank', items: [
+      { prompt: 'What is 1/5 of 45?', answer: '9' },
+      { prompt: 'Write 0.75 as a simplified fraction (e.g. 1/2).', answer: '3/4' },
+    ] },
+    { type: 'matching', title: 'Section C — Match Equivalent Values', pairs: [
+      { left: '1 / 2', right: '50%' },
+      { left: '1 / 4', right: '25%' },
+      { left: '3 / 5', right: '60%' },
+    ] },
+    { type: 'short-answer', title: 'Section D — Show Your Working', items: [
+      { prompt: 'A recipe uses flour and sugar in the ratio 3 : 1. If you use 240g of flour, how much sugar do you need?', answer: '240 ÷ 3 = 80g of sugar.' },
+    ] },
+  ],
 });`,
     },
   },

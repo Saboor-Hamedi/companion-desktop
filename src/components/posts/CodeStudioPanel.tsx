@@ -663,8 +663,43 @@ export function CodeStudioPanel({
         running?: boolean;
         dataUrl?: string;
         element?: SelectedPreviewElement;
+        deck?: Record<string, unknown>;
       } | null;
       if (!msg?.type) return;
+
+      if (msg.type === 'companion:export-pptx' && msg.deck && typeof msg.deck === 'object') {
+        void (async () => {
+          try {
+            const { blob, filename } = await api.exportPptx(msg.deck!);
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+            onNotify('Exported PowerPoint', `Downloaded ${filename}`, 'success');
+          } catch (err) {
+            onNotify(
+              'Export failed',
+              err instanceof Error ? err.message : 'Could not export PowerPoint deck.',
+              'error'
+            );
+          }
+        })();
+        return;
+      }
+
+      if (msg.type === 'companion:export-print') {
+        try {
+          activeWin.focus();
+          activeWin.print();
+        } catch {
+          // iframe already invokes window.print() directly
+        }
+        return;
+      }
 
       if (msg.type === 'companion:element-selected' && msg.element && typeof msg.element.selector === 'string') {
         setSelectedElement(msg.element);

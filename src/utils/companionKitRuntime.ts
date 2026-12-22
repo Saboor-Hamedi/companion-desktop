@@ -18,29 +18,14 @@ import {
   WORLD_GEOGRAPHY,
   WUDU_STEPS,
 } from './companionKitData.ts';
+import {
+  buildCompanionKitExtraJs,
+  COMPANION_KIT_EXTRA_CSS,
+} from './companionKitModules.ts';
 
 const COMPANION_KIT_CSS = `
-:root{
-  --ck-bg:#ecfdf5;
-  --ck-bg-grad:linear-gradient(160deg,#ecfdf5 0%,#d1fae5 55%,#fef9c3 100%);
-  --ck-surface:rgba(255,255,255,0.94);
-  --ck-surface-soft:rgba(15,157,138,0.08);
-  --ck-border:rgba(15,157,138,0.22);
-  --ck-text:#0f2922;
-  --ck-muted:#476b60;
-  --ck-accent:#0f9d8a;
-  --ck-accent-2:#f5b82e;
-  --ck-accent-ink:#ffffff;
-  --ck-success:#059669;
-  --ck-warn:#d97706;
-  --ck-danger:#dc2626;
-  --ck-shadow:0 14px 36px rgba(15,41,34,0.12);
-  --ck-font:'Plus Jakarta Sans','Nunito',system-ui,-apple-system,'Segoe UI',Tahoma,'Noto Naskh Arabic',sans-serif;
-}
-.ck-themed,body.ck-themed{
-  margin:0;min-height:100%;background:var(--ck-bg-grad);color:var(--ck-text);
-  font-family:var(--ck-font);-webkit-font-smoothing:antialiased;
-}
+:root{--ck-bg:#ecfdf5;--ck-bg-grad:linear-gradient(160deg,#ecfdf5 0%,#d1fae5 55%,#fef9c3 100%);--ck-surface:rgba(255,255,255,0.94);--ck-surface-soft:rgba(15,157,138,0.08);--ck-border:rgba(15,157,138,0.22);--ck-text:#0f2922;--ck-muted:#476b60;--ck-accent:#0f9d8a;--ck-accent-2:#f5b82e;--ck-accent-ink:#ffffff;--ck-success:#059669;--ck-warn:#d97706;--ck-danger:#dc2626;--ck-shadow:0 14px 36px rgba(15,41,34,0.12);--ck-font:'Plus Jakarta Sans','Nunito',system-ui,-apple-system,'Segoe UI',Tahoma,'Noto Naskh Arabic',sans-serif;}
+.ck-themed,body.ck-themed{margin:0;min-height:100%;background:var(--ck-bg-grad);color:var(--ck-text);font-family:var(--ck-font);-webkit-font-smoothing:antialiased;}
 .ck-hud{
   position:fixed;top:10px;left:10px;right:10px;z-index:900;
   display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
@@ -154,7 +139,11 @@ export function buildCompanionKitRuntimeScript(): string {
     },
   }).replace(/<\/script>/gi, '<\\/script>');
 
-  const safeCss = COMPANION_KIT_CSS.replace(/<\/style>/gi, '<\\/style>');
+  const safeCss = `${COMPANION_KIT_CSS}\n${COMPANION_KIT_EXTRA_CSS}`.replace(
+    /<\/style>/gi,
+    '<\\/style>'
+  );
+  const extraJs = buildCompanionKitExtraJs().replace(/<\/script>/gi, '<\\/script>');
 
   return `<style data-companion-runtime="1">${safeCss}</style>
 <script data-companion-runtime="1">(function(){
@@ -629,6 +618,8 @@ export function buildCompanionKitRuntimeScript(): string {
     return {score:0,stars:0};
   }
 
+  ${extraJs}
+
   window.CompanionKit={
     theme:{
       apply:applyTheme,
@@ -674,6 +665,18 @@ export function buildCompanionKitRuntimeScript(): string {
       touchControls:mountTouchControls,
       saveBest:saveBest,
       loadBest:loadBest
+    },
+    assets:{
+      icon:assetIcon,
+      list:function(){return Object.keys(ASSET_PATHS);},
+      drawBackdrop:drawBackdrop,
+      drawSprite:drawSprite
+    },
+    deck:{
+      mount:mountDeck
+    },
+    worksheet:{
+      mount:mountWorksheet
     }
   };
 })();</script>`;

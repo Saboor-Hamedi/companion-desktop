@@ -59,9 +59,11 @@ export {
   type CodeAgentUsage,
 } from './codeAgentSupport.ts';
 
-const MAX_CONTINUATION_PASSES = 2;
+const MAX_CONTINUATION_PASSES = 3;
 const MAX_REPAIR_PASSES = 1;
 const MAX_REPAIR_OUTPUT_TOKENS = 2048;
+const PLACEHOLDER_STUB_RE =
+  /(?:\/\/\s*(?:todo|fixme|placeholder|add more|repeat for|more slides|more levels|implement)|\.\.\.\s*(?:more|remaining)\s+(?:slides|questions|levels|items))/i;
 
 /**
  * Runs the streaming Code Studio & Game Engine AI Agent.
@@ -495,6 +497,32 @@ export async function streamCodeStudioAgent(
     workingFiles.html !== baseFiles.html ||
     workingFiles.css !== baseFiles.css ||
     workingFiles.js !== baseFiles.js;
+
+  // Completeness guard: if a fresh build left TODO/placeholder stubs in script.js, replace them cleanly
+  if (
+    changed &&
+    kind === 'build' &&
+    !abortSignal?.aborted &&
+    PLACEHOLDER_STUB_RE.test(workingFiles.js)
+  ) {
+    onEvent({ type: 'status', label: 'Completing remaining items…' });
+    try {
+      await runPass(
+        'Replace every TODO/placeholder stub in script.js with real, complete working content using surgical `<edit file="js"><search>...</search><replace>...</replace></edit>` blocks. Emit ONLY XML tags.',
+        [
+          {
+            role: 'user',
+            content: `User request: ${params.prompt}\n\nYour generated script.js still contains placeholder comments/stubs. Replace them with real working content now:\n\n--- script.js ---\n${workingFiles.js.slice(0, 36000)}`,
+          },
+        ],
+        Math.min(maxBudget, 8192),
+        0.15
+      );
+      parser.finish();
+    } catch {
+      // Non-fatal
+    }
+  }
 
   // Multi-pass V8 static verification & auto-repair across ALL 3 files (up to 2 repair passes)
   if (changed && !abortSignal?.aborted) {

@@ -421,11 +421,13 @@ export function buildSystemPrompt(kind: TaskKind, hasAnyErrors: boolean): string
   }
 
   const gameEngineStandards = [
-    'GAME ENGINE, DESIGN & RUNTIME STANDARDS:',
+    'DELIVERABLE ARCHITECTURE & RUNTIME STANDARDS:',
     '- 3 files: `index.html` ("html", body markup only, NO `<link href="styles.css">` or `<script src="script.js">`), `styles.css` ("css", `box-sizing: border-box`, full-viewport `margin:0; width:100%; height:100%`), `script.js` ("js", 100% offline vanilla ES6+ JS, zero external CDNs).',
-    '- DESIGN CRAFT: Use `CompanionKit.theme.apply(...)` + `CompanionKit.ui` (HUD, Start/End/Pause modals) + `CompanionKit.fx` (sounds/confetti) whenever building lessons, Cambridge curriculum activities, quizzes, interactive templates, or games so UI, themes, and modals are consistent and token-efficient.',
+    '- PRESENTATIONS / PPT / SLIDE DECKS: Always use `CompanionKit.deck.mount("app", { title, subtitle, author, theme, slides })` with 7–12 varied layouts (`title`, `bullets`, `two-column`, `stats`, `table`, `quote`, `quiz`, `summary`), crisp icons (`icon: "atom"` etc.), and teacher `notes`. Users get instant 16:9 presentation mode + real `.pptx` PowerPoint & PDF export.',
+    '- PRINTABLE WORKSHEETS / EXAMS / TEMPLATES: Always use `CompanionKit.worksheet.mount("app", { title, subject, stage, duration, instructions, theme, sections })` combining `callout`, `mcq`, `fill`, `matching`, `short-answer`, and `table` sections with full answer keys and clean A4 Print/PDF output.',
+    '- GAMES, QUIZZES & SIMULATIONS: Use `CompanionKit.theme.apply(...)` + `CompanionKit.ui` (HUD, Start/End/Pause modals) + `CompanionKit.fx` (Web Audio/confetti) + `CompanionKit.assets` (`drawBackdrop`, `drawSprite`, `icon`) + `CompanionKit.game` (`setupCanvas`, `loop`, `touchControls`). Keep clean `menu`/`playing`/`gameover` state machines with full state reset on replay and `e.preventDefault()` on Arrows/Space.',
+    '- LARGE MULTI-LEVEL / MULTI-LESSON BUILDS: Store levels, questions, or lessons in compact structured data arrays driven by ONE clean reusable renderer — never copy-paste repetitive blocks and never leave `// TODO` or `...more items` placeholders.',
     '- Every DOM ID queried in `script.js` (`getElementById("X")`, `querySelector("#X")`) MUST match an exact `id="X"` present in `index.html` (or be null-guarded with `if (el)`). DOUBLE-CHECK every ID before closing `<file name="js">`.',
-    '- Canvas games: use `CompanionKit.game.setupCanvas` + `CompanionKit.game.loop` + `CompanionKit.game.touchControls` (or crisp clamped `dt = Math.min(0.05, ...)`), clean `menu`/`playing`/`gameover` state machine, instant full state reset on restart, keyboard (`e.preventDefault()` on Arrows/Space) + pointer/touch input, zero NaN physics or runaway entity arrays.',
     mascotBrief,
     companionKitBrief,
     '- Zero TODOs, zero undefined variables, every brace/quote closed.',
