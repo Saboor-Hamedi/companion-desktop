@@ -2,61 +2,14 @@
  * @file src/utils/companionKitModules.ts
  * Extension modules for `window.CompanionKit`:
  * - `CompanionKit.assets`: crisp zero-dependency SVG icon library + Canvas backdrops & sprites
- * - `CompanionKit.deck`: interactive 16:9 slide presentation engine with real `.pptx` & Print/PDF export
+ * - `CompanionKit.deck`: delegates to studio-grade `companionDeckModule.ts`
  * - `CompanionKit.worksheet`: printable & auto-graded Cambridge-style worksheet / exam engine
  * Modularization rule: keep every source file strictly <= 700 lines.
  */
+import { buildCompanionDeckJs, COMPANION_DECK_CSS } from './companionDeckModule.ts';
 
 export const COMPANION_KIT_EXTRA_CSS = `
-/* CompanionKit Deck (Interactive 16:9 Presentation Player) */
-.ck-deck-shell{display:flex;flex-direction:column;height:100vh;width:100%;background:var(--ck-bg);color:var(--ck-text);font-family:var(--ck-font);overflow:hidden;}
-.ck-deck-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 18px;border-bottom:1px solid var(--ck-border);background:var(--ck-surface);flex-shrink:0;}
-.ck-deck-title{font-size:13.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;}
-.ck-deck-actions{display:flex;align-items:center;gap:6px;flex-shrink:0;}
-.ck-deck-btn{border:1px solid var(--ck-border);background:transparent;color:var(--ck-text);border-radius:var(--ck-radius,8px);height:30px;padding:0 11px;font-size:12px;font-weight:600;font-family:var(--ck-font);cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;transition:background .14s ease,opacity .14s ease;}
-.ck-deck-btn:hover{background:var(--ck-surface-soft);}
-.ck-deck-btn.primary{background:var(--ck-accent);color:var(--ck-accent-ink);border-color:var(--ck-accent);}
-.ck-deck-btn.primary:hover{opacity:.92;}
-.ck-deck-stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:20px 24px;overflow:auto;}
-.ck-slide{width:min(100%,980px);aspect-ratio:16/9;max-height:100%;background:var(--ck-surface);border:1px solid var(--ck-border);border-radius:calc(var(--ck-radius,8px) + 4px);box-shadow:var(--ck-shadow);padding:42px 52px;display:flex;flex-direction:column;justify-content:space-between;position:relative;overflow:hidden;animation:ckSlideIn .18s cubic-bezier(.16,1,.3,1);}
-.ck-slide-accent-bar{position:absolute;top:0;left:0;right:0;height:4px;background:var(--ck-accent);}
-.ck-slide-kicker{font-size:12px;font-weight:700;letter-spacing:.03em;color:var(--ck-accent);margin:0 0 8px;}
-.ck-slide-h1{font-family:var(--ck-font-display,var(--ck-font));font-size:clamp(24px,3.2vw,40px);line-height:1.15;font-weight:800;letter-spacing:-0.025em;margin:0 0 12px;text-wrap:balance;}
-.ck-slide-h2{font-family:var(--ck-font-display,var(--ck-font));font-size:clamp(20px,2.4vw,30px);line-height:1.2;font-weight:800;letter-spacing:-0.02em;margin:0 0 10px;text-wrap:balance;}
-.ck-slide-sub{font-size:clamp(14px,1.4vw,17px);line-height:1.55;color:var(--ck-muted);margin:0 0 16px;max-width:68ch;}
-.ck-slide-body{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center;gap:14px;overflow:auto;}
-.ck-slide-list{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:10px;font-size:clamp(14px,1.45vw,17px);line-height:1.5;}
-.ck-slide-list li::marker{color:var(--ck-accent);}
-.ck-slide-cols{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:stretch;}
-.ck-slide-col{border:1px solid var(--ck-border);background:var(--ck-bg);border-radius:var(--ck-radius,8px);padding:18px 20px;}
-.ck-slide-col h3{margin:0 0 10px;font-size:15px;font-weight:700;color:var(--ck-accent);}
-.ck-slide-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px;}
-.ck-stat-card{border:1px solid var(--ck-border);background:var(--ck-bg);border-radius:var(--ck-radius,8px);padding:20px 16px;text-align:center;}
-.ck-stat-val{font-family:var(--ck-font-display,var(--ck-font));font-size:clamp(24px,2.8vw,36px);font-weight:800;color:var(--ck-accent);font-variant-numeric:tabular-nums;line-height:1.15;}
-.ck-stat-lbl{font-size:13px;color:var(--ck-muted);margin-top:6px;line-height:1.4;}
-.ck-slide-table{width:100%;border-collapse:collapse;font-size:13.5px;font-variant-numeric:tabular-nums;}
-.ck-slide-table th{background:var(--ck-accent);color:var(--ck-accent-ink);text-align:left;padding:9px 12px;font-weight:700;}
-.ck-slide-table td{padding:8px 12px;border-bottom:1px solid var(--ck-border);}
-.ck-slide-quote{border:1px solid var(--ck-border);background:var(--ck-bg);border-radius:var(--ck-radius,8px);padding:28px 32px;font-family:var(--ck-font-display,var(--ck-font));font-size:clamp(18px,2vw,24px);line-height:1.45;font-style:italic;}
-.ck-slide-attr{margin-top:12px;font-family:var(--ck-font);font-style:normal;font-size:14px;font-weight:700;color:var(--ck-accent);}
-.ck-quiz-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
-.ck-quiz-opt{border:1px solid var(--ck-border);background:var(--ck-bg);color:var(--ck-text);border-radius:var(--ck-radius,8px);padding:12px 14px;text-align:left;font-size:14px;font-weight:600;font-family:var(--ck-font);cursor:pointer;transition:border-color .14s ease,background .14s ease;}
-.ck-quiz-opt:hover:not(:disabled){border-color:var(--ck-accent);background:var(--ck-surface-soft);}
-.ck-quiz-opt.ok{border-color:var(--ck-success);background:rgba(5,150,105,.12);color:var(--ck-success);}
-.ck-quiz-opt.no{border-color:var(--ck-danger);background:rgba(220,38,38,.1);color:var(--ck-danger);}
-.ck-slide-foot{display:flex;align-items:center;justify-content:space-between;padding-top:12px;border-top:1px solid var(--ck-border);font-size:11.5px;color:var(--ck-muted);font-variant-numeric:tabular-nums;margin-top:12px;}
-.ck-deck-nav{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 18px;border-top:1px solid var(--ck-border);background:var(--ck-surface);flex-shrink:0;}
-.ck-deck-prog{flex:1;max-width:340px;height:5px;border-radius:99px;background:var(--ck-surface-soft);overflow:hidden;}
-.ck-deck-prog-fill{height:100%;background:var(--ck-accent);transition:width .2s ease;}
-.ck-deck-notes{padding:10px 18px;border-top:1px solid var(--ck-border);background:var(--ck-surface-soft);font-size:12.5px;line-height:1.5;color:var(--ck-text);max-height:110px;overflow:auto;}
-.ck-deck-grid-wrap{position:fixed;inset:0;z-index:960;background:rgba(15,23,42,.62);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:24px;}
-.ck-deck-grid-card{width:min(920px,96vw);max-height:82vh;overflow:auto;background:var(--ck-surface);border:1px solid var(--ck-border);border-radius:calc(var(--ck-radius,8px) + 4px);padding:20px;}
-.ck-deck-thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;margin-top:14px;}
-.ck-deck-thumb{border:1px solid var(--ck-border);background:var(--ck-bg);color:var(--ck-text);border-radius:var(--ck-radius,8px);padding:12px;text-align:left;cursor:pointer;font-family:var(--ck-font);}
-.ck-deck-thumb.active{border-color:var(--ck-accent);box-shadow:0 0 0 1px var(--ck-accent);}
-.ck-print-all{display:none;}
-@keyframes ckSlideIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
-
+${COMPANION_DECK_CSS}
 /* CompanionKit Worksheet (Printable & Auto-Graded Exam / Lesson Sheet) */
 .ck-ws-wrap{min-height:100vh;padding:20px 16px 40px;background:var(--ck-bg);color:var(--ck-text);font-family:var(--ck-font);}
 .ck-ws-bar{max-width:820px;margin:0 auto 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 14px;background:var(--ck-surface);border:1px solid var(--ck-border);border-radius:var(--ck-radius,8px);}
@@ -85,12 +38,10 @@ export const COMPANION_KIT_EXTRA_CSS = `
 .ck-ws-fb{margin-top:6px;font-size:12px;font-weight:600;}
 .ck-ws-fb.ok{color:var(--ck-success);}
 .ck-ws-fb.no{color:var(--ck-danger);}
-@media (max-width:640px){.ck-slide{padding:22px 20px;aspect-ratio:auto;min-height:360px;}.ck-slide-cols,.ck-quiz-grid,.ck-ws-opts,.ck-ws-student{grid-template-columns:1fr;}.ck-ws-paper{padding:20px 18px;}}
+@media (max-width:640px){.ck-ws-opts,.ck-ws-student{grid-template-columns:1fr;}.ck-ws-paper{padding:20px 18px;}}
 @media print{
   body{background:#fff !important;color:#0f172a !important;}
-  .ck-deck-bar,.ck-deck-nav,.ck-deck-notes,.ck-deck-stage,.ck-ws-bar,.ck-hud,.ck-toast{display:none !important;}
-  .ck-print-all{display:block !important;}
-  .ck-print-all .ck-slide{width:100% !important;max-width:none !important;height:auto !important;min-height:92vh;border:1px solid #cbd5e1 !important;box-shadow:none !important;page-break-after:always;break-after:page;margin:0 0 12px 0;background:#fff !important;color:#0f172a !important;}
+  .ck-ws-bar,.ck-hud,.ck-toast{display:none !important;}
   .ck-ws-wrap{padding:0 !important;background:#fff !important;}
   .ck-ws-paper{border:none !important;box-shadow:none !important;padding:0 !important;max-width:none !important;background:#fff !important;}
 }
@@ -98,7 +49,7 @@ export const COMPANION_KIT_EXTRA_CSS = `
 
 /**
  * Generates the JS source block appended inside the `CompanionKit` IIFE.
- * Relies on `esc`, `playSound`, `applyTheme`, `currentTheme`, `toast` in scope,
+ * Relies on `esc`, `playSound`, `applyTheme`, `currentTheme`, `toast`, `mountScene` in scope,
  * and attaches `assets`, `deck`, and `worksheet` onto `window.CompanionKit`.
  */
 export function buildCompanionKitExtraJs(): string {
@@ -200,211 +151,7 @@ export function buildCompanionKitExtraJs(): string {
     ctx.restore();
   }
 
-  // 7. Interactive Slide Deck + Real PowerPoint (.pptx) & Print/PDF Export (CompanionKit.deck)
-  function renderSlideInner(slide,deck,idx,total,interactive){
-    var layout=slide.layout||(idx===0?'title':'bullets');
-    var html='';
-    if(layout==='title'){
-      html+='<div class="ck-slide-accent-bar"></div>';
-      html+='<div class="ck-slide-body" style="justify-content:center;">';
-      if(slide.kicker)html+='<div class="ck-slide-kicker">'+esc(slide.kicker)+'</div>';
-      html+='<h1 class="ck-slide-h1">'+esc(slide.title||deck.title||'Presentation')+'</h1>';
-      if(slide.subtitle||slide.body||deck.subtitle)html+='<p class="ck-slide-sub">'+esc(slide.subtitle||slide.body||deck.subtitle)+'</p>';
-      html+='</div>';
-      html+='<div class="ck-slide-foot"><span>'+esc(deck.author||'Companion Studio')+'</span><span>1 / '+total+'</span></div>';
-      return html;
-    }
-
-    html+='<div>';
-    if(slide.kicker)html+='<div class="ck-slide-kicker">'+esc(slide.kicker)+'</div>';
-    if(slide.title){
-      var iconPrefix=slide.icon?'<span style="display:inline-flex;vertical-align:-3px;margin-right:8px;color:var(--ck-accent);">'+assetIcon(slide.icon,{size:24})+'</span>':'';
-      html+='<h2 class="ck-slide-h2">'+iconPrefix+esc(slide.title)+'</h2>';
-    }
-    if(slide.subtitle)html+='<p class="ck-slide-sub" style="margin-bottom:8px;">'+esc(slide.subtitle)+'</p>';
-    html+='</div>';
-
-    html+='<div class="ck-slide-body">';
-    if((layout==='two-column'||layout==='comparison')&&(slide.leftItems||slide.rightItems)){
-      html+='<div class="ck-slide-cols">';
-      html+='<div class="ck-slide-col"><h3>'+esc(slide.leftTitle||'Key Points')+'</h3><ul class="ck-slide-list">'+(slide.leftItems||[]).map(function(x){return '<li>'+esc(x)+'</li>';}).join('')+'</ul></div>';
-      html+='<div class="ck-slide-col"><h3>'+esc(slide.rightTitle||'Details')+'</h3><ul class="ck-slide-list">'+(slide.rightItems||[]).map(function(x){return '<li>'+esc(x)+'</li>';}).join('')+'</ul></div>';
-      html+='</div>';
-    }else if(layout==='stats'&&Array.isArray(slide.stats)&&slide.stats.length){
-      html+='<div class="ck-slide-stats">'+slide.stats.map(function(st){
-        return '<div class="ck-stat-card"><div class="ck-stat-val">'+esc(st.value)+'</div><div class="ck-stat-lbl">'+esc(st.label)+'</div></div>';
-      }).join('')+'</div>';
-      if(slide.body)html+='<p class="ck-slide-sub" style="margin:6px 0 0;">'+esc(slide.body)+'</p>';
-    }else if(layout==='table'&&(slide.table||Array.isArray(slide.headers)||Array.isArray(slide.rows))){
-      var tbl=slide.table||{headers:slide.headers||[],rows:slide.rows||[]};
-      html+='<table class="ck-slide-table">';
-      if(Array.isArray(tbl.headers)&&tbl.headers.length){
-        html+='<thead><tr>'+tbl.headers.map(function(h){return '<th>'+esc(h)+'</th>';}).join('')+'</tr></thead>';
-      }
-      if(Array.isArray(tbl.rows)){
-        html+='<tbody>'+tbl.rows.map(function(r){return '<tr>'+r.map(function(c){return '<td>'+esc(c)+'</td>';}).join('')+'</tr>';}).join('')+'</tbody>';
-      }
-      html+='</table>';
-    }else if(layout==='quote'){
-      html+='<div class="ck-slide-quote">“'+esc(slide.quote||slide.body||'')+'”'+(slide.attribution?'<div class="ck-slide-attr">— '+esc(slide.attribution)+'</div>':'')+'</div>';
-    }else if(layout==='quiz'&&Array.isArray(slide.options||slide.choices)){
-      var qOpts=slide.options||slide.choices||[];
-      var letters=['A','B','C','D','E','F'];
-      if(slide.question||slide.body)html+='<p style="font-size:18px;font-weight:700;margin:0 0 6px;">'+esc(slide.question||slide.body)+'</p>';
-      html+='<div class="ck-quiz-grid">'+qOpts.map(function(opt,oi){
-        return '<button type="button" class="ck-quiz-opt" data-ck-qopt="'+oi+'"'+(interactive?'':' disabled')+'>'+letters[oi]+'. '+esc(opt)+'</button>';
-      }).join('')+'</div>';
-      html+='<div class="ck-ws-fb" data-ck-qfb="1" style="min-height:18px;font-size:13px;"></div>';
-    }else{
-      if(slide.body)html+='<p style="font-size:16px;line-height:1.6;margin:0;">'+esc(slide.body)+'</p>';
-      if(Array.isArray(slide.bullets)&&slide.bullets.length){
-        html+='<ul class="ck-slide-list">'+slide.bullets.map(function(b){return '<li>'+esc(b)+'</li>';}).join('')+'</ul>';
-      }
-    }
-    html+='</div>';
-    html+='<div class="ck-slide-foot"><span>'+esc(deck.title||'Presentation')+'</span><span>'+(idx+1)+' / '+total+'</span></div>';
-    return html;
-  }
-
-  function mountDeck(target,config){
-    config=config||{};
-    var host=typeof target==='string'?document.getElementById(target)||document.querySelector(target):target;
-    if(!host){host=document.createElement('div');document.body.appendChild(host);}
-    var themeId=applyTheme(config.theme||'slate-pro');
-    var slides=Array.isArray(config.slides)&&config.slides.length?config.slides:[{layout:'title',title:config.title||'Presentation',subtitle:config.subtitle||''}];
-    var deckData={title:config.title||'Presentation',subtitle:config.subtitle||'',author:config.author||'',theme:themeId,slides:slides};
-    var idx=0;
-    var showNotes=false;
-    var showGrid=false;
-
-    host.innerHTML='';
-    var shell=document.createElement('div');shell.className='ck-deck-shell';
-    var bar=document.createElement('header');bar.className='ck-deck-bar';
-    var stage=document.createElement('main');stage.className='ck-deck-stage';
-    var notesEl=document.createElement('aside');notesEl.className='ck-deck-notes';notesEl.style.display='none';
-    var nav=document.createElement('footer');nav.className='ck-deck-nav';
-    var printWrap=document.createElement('div');printWrap.className='ck-print-all';
-    shell.appendChild(bar);shell.appendChild(stage);shell.appendChild(notesEl);shell.appendChild(nav);shell.appendChild(printWrap);
-    host.appendChild(shell);
-
-    var hasAnyNotes=slides.some(function(s){return Boolean(s&&s.notes);});
-    bar.innerHTML='<div class="ck-deck-title">'+esc(deckData.title)+'</div>'
-      +'<div class="ck-deck-actions">'
-      +'<button type="button" class="ck-deck-btn" data-ck-grid="1">Slides</button>'
-      +(hasAnyNotes?'<button type="button" class="ck-deck-btn" data-ck-notes="1">Notes</button>':'')
-      +'<button type="button" class="ck-deck-btn" data-ck-print="1">Print / PDF</button>'
-      +'<button type="button" class="ck-deck-btn primary" data-ck-pptx="1">Export .pptx</button>'
-      +'</div>';
-
-    nav.innerHTML='<div style="display:flex;gap:6px;"><button type="button" class="ck-deck-btn" data-ck-prev="1">Previous</button><button type="button" class="ck-deck-btn" data-ck-next="1">Next</button></div>'
-      +'<div class="ck-deck-prog"><div class="ck-deck-prog-fill" data-ck-fill="1"></div></div>'
-      +'<div style="font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--ck-muted);" data-ck-counter="1">1 / '+slides.length+'</div>';
-
-    function rebuildPrintAll(){
-      printWrap.innerHTML=slides.map(function(s,i){
-        return '<section class="ck-slide">'+renderSlideInner(s,deckData,i,slides.length,false)+'</section>';
-      }).join('');
-    }
-    rebuildPrintAll();
-
-    function renderSlide(){
-      var s=slides[idx]||slides[0];
-      stage.innerHTML='<section class="ck-slide" aria-live="polite">'+renderSlideInner(s,deckData,idx,slides.length,true)+'</section>';
-      var fill=nav.querySelector('[data-ck-fill]');
-      var ctr=nav.querySelector('[data-ck-counter]');
-      if(fill)fill.style.width=Math.round(((idx+1)/slides.length)*100)+'%';
-      if(ctr)ctr.textContent=(idx+1)+' / '+slides.length;
-      if(showNotes&&s.notes){notesEl.style.display='block';notesEl.textContent='Speaker Notes: '+s.notes;}
-      else{notesEl.style.display='none';}
-
-      var quizOpts=s.options||s.choices;
-      if((s.layout==='quiz')&&Array.isArray(quizOpts)){
-        var rawAns=s.answer!==undefined?s.answer:s.answerIndex;
-        var btns=stage.querySelectorAll('[data-ck-qopt]');
-        Array.prototype.forEach.call(btns,function(btn){
-          btn.addEventListener('click',function(){
-            var pick=Number(btn.getAttribute('data-ck-qopt'));
-            var ansIdx=typeof rawAns==='number'?rawAns:quizOpts.indexOf(rawAns);
-            Array.prototype.forEach.call(btns,function(b){
-              b.disabled=true;
-              var bi=Number(b.getAttribute('data-ck-qopt'));
-              if(bi===ansIdx)b.classList.add('ok');
-            });
-            var qfb=stage.querySelector('[data-ck-qfb]');
-            var expl=s.explanation?(' — '+s.explanation):'';
-            if(pick===ansIdx){
-              playSound('correct');toast('Correct!','success');
-              if(qfb){qfb.className='ck-ws-fb ok';qfb.textContent='✓ Correct'+expl;}
-            }else{
-              btn.classList.add('no');playSound('tryAgain');toast('Not quite — see the highlighted answer.','warn');
-              if(qfb){qfb.className='ck-ws-fb no';qfb.textContent='✕ Highlighted answer is correct'+expl;}
-            }
-          });
-        });
-      }
-    }
-
-    function openGrid(){
-      if(showGrid)return;
-      showGrid=true;
-      var ov=document.createElement('div');ov.className='ck-deck-grid-wrap';
-      ov.innerHTML='<div class="ck-deck-grid-card"><div style="display:flex;justify-content:space-between;align-items:center;"><strong style="font-size:15px;">All Slides ('+slides.length+')</strong><button type="button" class="ck-deck-btn" data-ck-close-grid="1">Close</button></div><div class="ck-deck-thumbs">'
-        +slides.map(function(s,i){return '<button type="button" class="ck-deck-thumb'+(i===idx?' active':'')+'" data-ck-go="'+i+'"><div style="font-size:11px;color:var(--ck-accent);font-weight:700;">Slide '+(i+1)+'</div><div style="font-size:13px;font-weight:700;margin-top:4px;">'+esc(s.title||s.question||s.kicker||'Untitled')+'</div></button>';}).join('')
-        +'</div></div>';
-      function close(){showGrid=false;if(ov.parentNode)ov.parentNode.removeChild(ov);}
-      ov.addEventListener('click',function(e){if(e.target===ov)close();});
-      var cb=ov.querySelector('[data-ck-close-grid]');if(cb)cb.addEventListener('click',close);
-      Array.prototype.forEach.call(ov.querySelectorAll('[data-ck-go]'),function(b){
-        b.addEventListener('click',function(){idx=Number(b.getAttribute('data-ck-go'))||0;close();renderSlide();});
-      });
-      document.body.appendChild(ov);
-    }
-
-    function goTo(n){idx=Math.max(0,Math.min(slides.length-1,Number(n)||0));renderSlide();}
-    function next(){if(idx<slides.length-1){idx++;playSound('tap');renderSlide();}}
-    function prev(){if(idx>0){idx--;playSound('tap');renderSlide();}}
-    function exportPptx(){
-      playSound('tap');
-      toast('Generating PowerPoint (.pptx)…','success');
-      try{
-        if(window.parent&&window.parent!==window){
-          window.parent.postMessage({type:'companion:export-pptx',deck:deckData},'*');
-          return;
-        }
-      }catch(_){}
-      window.print();
-    }
-    function printDeck(){
-      playSound('tap');
-      try{
-        if(window.parent&&window.parent!==window){
-          window.parent.postMessage({type:'companion:export-print'},'*');
-          return;
-        }
-      }catch(_){}
-      try{window.print();}catch(_){}
-    }
-
-    bar.querySelector('[data-ck-grid]').addEventListener('click',openGrid);
-    var nb=bar.querySelector('[data-ck-notes]');if(nb)nb.addEventListener('click',function(){showNotes=!showNotes;renderSlide();});
-    bar.querySelector('[data-ck-print]').addEventListener('click',printDeck);
-    bar.querySelector('[data-ck-pptx]').addEventListener('click',exportPptx);
-    nav.querySelector('[data-ck-prev]').addEventListener('click',prev);
-    nav.querySelector('[data-ck-next]').addEventListener('click',next);
-
-    window.addEventListener('keydown',function(e){
-      if(e.target&&/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;
-      if(e.key==='ArrowRight'||e.key===' '){e.preventDefault();next();}
-      else if(e.key==='ArrowLeft'){e.preventDefault();prev();}
-      else if(e.key==='Home'){e.preventDefault();goTo(0);}
-      else if(e.key==='End'){e.preventDefault();goTo(slides.length-1);}
-      else if(e.key==='g'||e.key==='G'){openGrid();}
-      else if((e.key==='n'||e.key==='N')&&hasAnyNotes){showNotes=!showNotes;renderSlide();}
-    });
-
-    renderSlide();
-    return {goTo:goTo,next:next,prev:prev,current:function(){return idx;},getDeck:function(){return clone(deckData);},exportPptx:exportPptx,print:printDeck};
-  }
+  ${buildCompanionDeckJs()}
 
   // 8. Printable & Auto-Graded Worksheet / Exam Builder (CompanionKit.worksheet)
   function mountWorksheet(target,config){
@@ -599,12 +346,7 @@ export function buildCompanionKitExtraJs(): string {
 
     function printWs(){
       playSound('tap');
-      try{
-        if(window.parent&&window.parent!==window){
-          window.parent.postMessage({type:'companion:export-print'},'*');
-          return;
-        }
-      }catch(_){}
+      try{if(window.parent&&window.parent!==window){window.parent.postMessage({type:'companion:export-print'},'*');return;}}catch(_){}
       try{window.print();}catch(_){}
     }
 

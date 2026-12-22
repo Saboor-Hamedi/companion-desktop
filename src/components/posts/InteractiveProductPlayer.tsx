@@ -191,6 +191,30 @@ export function InteractiveProductPlayer({
         return;
       }
 
+      if (msg.type === 'companion:export-pdf' && msg.deck && typeof msg.deck === 'object') {
+        showExportStatus('loading', 'Generating Widescreen PDF (.pdf)…', 0);
+        api
+          .exportPdf(msg.deck as Record<string, unknown>)
+          .then(({ blob, filename }) => {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+            showExportStatus('ok', `Downloaded ${filename}`);
+          })
+          .catch((err) => {
+            showExportStatus(
+              'error',
+              err instanceof Error ? err.message : 'Sign in to export PDF (.pdf).'
+            );
+          });
+        return;
+      }
+
       if (msg.type !== 'companion:tts') return;
 
       if (msg.action === 'cancel') {

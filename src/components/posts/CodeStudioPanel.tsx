@@ -731,6 +731,30 @@ export function CodeStudioPanel({
         return;
       }
 
+      if (msg.type === 'companion:export-pdf' && msg.deck && typeof msg.deck === 'object') {
+        void (async () => {
+          try {
+            const { blob, filename } = await api.exportPdf(msg.deck!);
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+            onNotify('Exported PDF', `Downloaded ${filename}`, 'success');
+          } catch (err) {
+            onNotify(
+              'PDF export failed',
+              err instanceof Error ? err.message : 'Could not export PDF presentation.',
+              'error'
+            );
+          }
+        })();
+        return;
+      }
+
       if (msg.type === 'companion:export-print') {
         try {
           activeWin.focus();

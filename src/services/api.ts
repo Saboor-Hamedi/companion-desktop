@@ -910,4 +910,31 @@ export const api = {
     const blob = await res.blob();
     return { blob, filename };
   },
+
+  async exportPdf(deck: Record<string, unknown>): Promise<{ blob: Blob; filename: string }> {
+    const base = resolveApiBaseUrl();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (memoryToken) headers.Authorization = `Bearer ${memoryToken}`;
+    const res = await fetch(`${base}/api/studio/export-pdf`, {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify(deck),
+    });
+    if (!res.ok) {
+      let msg = `PDF export failed (HTTP ${res.status})`;
+      try {
+        const body = (await res.json()) as { error?: string };
+        if (body?.error) msg = body.error;
+      } catch {
+        // ignore non-JSON body
+      }
+      throw new Error(msg);
+    }
+    const cd = res.headers.get('Content-Disposition') || '';
+    const match = cd.match(/filename="([^"]+)"/i);
+    const filename = match?.[1] || 'presentation.pdf';
+    const blob = await res.blob();
+    return { blob, filename };
+  },
 };

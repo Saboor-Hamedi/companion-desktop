@@ -7,6 +7,7 @@ import {
   formatFriendlyAiError,
 } from '../server/services/codeAgentSupport.ts';
 import { CodeStreamParser } from '../server/services/codeStreamParser.ts';
+import { generatePdfBuffer } from '../server/services/pdfExporter.ts';
 import { generatePptxBuffer, sanitizeDeckPayload } from '../server/services/pptxExporter.ts';
 import {
   compileProjectToHtml,
@@ -460,5 +461,51 @@ describe('Studio Agent, Diagnostics, Compiler, SDK & Template Reliability (10 Fi
         `CompanionKit.scene.draw legacy fallback failed for ${s.id}`
       );
     }
+  });
+
+  it('generates real 16:9 widescreen PDF and upgraded PPTX decks with charts, timelines, split visuals, and animated deck runtime', async () => {
+    const richPayload = sanitizeDeckPayload({
+      title: 'Photosynthesis & Solar Energy',
+      subtitle: 'Stage 7 Science · Visual Presentation',
+      author: 'Companion Studio',
+      theme: 'mint-garden',
+      transition: 'slide',
+      slides: [
+        { layout: 'title', kicker: 'Unit 1', title: 'Photosynthesis & Solar Energy', subtitle: 'How CO₂ + H₂O → Glucose + O₂ at 25°C', scene: 'meadow-clouds' },
+        { layout: 'split', kicker: 'Process', title: 'Inside the Leaf', body: 'Chloroplasts capture light.', bullets: ['Chlorophyll absorbs light', 'Roots draw H₂O'], illustration: 'photosynthesis', imageCaption: 'Animated leaf diagram' },
+        { layout: 'timeline', title: 'Four Stages', steps: [{ step: '01', title: 'Light Capture', detail: 'Photons hit chlorophyll' }, { step: '02', title: 'Water Split', detail: 'O₂ is released' }, { step: '03', title: 'Carbon Fix', detail: 'CO₂ forms sugar' }] },
+        { layout: 'chart', title: 'Oxygen Rate', chart: { type: 'bar', title: 'Bubbles / min', unit: '', data: [{ label: 'Dim', value: 12 }, { label: 'Medium', value: 44 }, { label: 'Bright', value: 68 }] } },
+        { layout: 'chart', title: 'Energy Share', chart: { type: 'donut', title: 'Allocation', unit: '%', data: [{ label: 'Growth', value: 55 }, { label: 'Storage', value: 45 }] } },
+        { layout: 'chart', title: 'Trend', chart: { type: 'line', title: 'Output', data: [{ label: '8am', value: 15 }, { label: '12pm', value: 70 }, { label: '4pm', value: 40 }] } },
+        { layout: 'chart', title: 'Progress', chart: { type: 'progress', title: 'Mastery', unit: '%', data: [{ label: 'Chloroplast', value: 92 }, { label: 'Stomata', value: 84 }] } },
+        { layout: 'two-column', title: 'Inputs vs Outputs', leftTitle: 'Inputs', leftItems: ['CO₂', 'H₂O'], rightTitle: 'Outputs', rightItems: ['Glucose', 'O₂'] },
+        { layout: 'stats', title: 'Key Numbers', stats: [{ value: '70%', label: 'Oxygen from plants' }, { value: '25°C', label: 'Optimum temp' }] },
+        { layout: 'table', title: 'Comparison', table: { headers: ['Factor', 'Effect'], rows: [['Light', 'Increases rate'], ['CO₂', 'Boosts sugar']] } },
+        { layout: 'quote', title: 'Reflection', quote: 'Plants are nature’s solar engineers.', attribution: 'Biology Notes' },
+        { layout: 'quiz', title: 'Quick Check', question: 'Which pigment captures light?', options: ['Hemoglobin', 'Chlorophyll', 'Keratin', 'Starch'], answer: 1 },
+        { layout: 'summary', title: 'Recap', bullets: ['Point A', 'Point B', 'Point C', 'Point D'] },
+      ],
+    });
+    assert.ok(richPayload);
+    assert.equal(richPayload.slides.length, 13);
+
+    const pdf = await generatePdfBuffer(richPayload);
+    assert.equal(pdf.filename, 'photosynthesis-solar-energy.pdf');
+    assert.ok(pdf.buffer.length > 5000, 'PDF buffer should contain all 13 vector pages');
+    assert.equal(pdf.buffer.subarray(0, 5).toString('ascii'), '%PDF-');
+
+    const pptx = await generatePptxBuffer(richPayload);
+    assert.equal(pptx.filename, 'photosynthesis-solar-energy.pptx');
+    assert.ok(pptx.buffer.length > 10000, 'PPTX buffer should contain native charts, timelines, and visual slides');
+    // PPTX is a ZIP archive starting with PK\x03\x04
+    assert.equal(pptx.buffer.subarray(0, 2).toString('ascii'), 'PK');
+
+    const runtimeMarkup = buildCompanionKitRuntimeScript();
+    const scriptMatch = runtimeMarkup.match(/<script[^>]*>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch && scriptMatch[1]);
+    assert.match(scriptMatch[1], /companion:export-pdf/);
+    assert.match(scriptMatch[1], /renderDeckIllustration/);
+    assert.match(scriptMatch[1], /renderDeckChart/);
+    assert.doesNotThrow(() => new vm.Script(scriptMatch[1], { filename: 'companionKitRuntime.js' }));
   });
 });
