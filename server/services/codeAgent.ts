@@ -8,56 +8,21 @@
  * Modularization rule: keep every source file strictly <= 700 lines.
  */
 import type { StudioProjectFiles } from '../../src/types/index.ts';
-import {
-  isEdgeDeepSeekConfigured,
-  streamEdgeDeepSeekChat,
-} from './edgeDeepSeek.ts';
-import {
-  buildAgentErrorReport,
-  diagnoseStudioProject,
-  type StudioDiagnostic,
-} from '../../src/utils/studioDiagnostics.ts';
-import {
-  applyStudioToolCalls,
-  findClosestSnippetInFile,
-  type StudioToolExecutionLog,
-  type StudioToolFile,
-} from '../../src/utils/studioTools.ts';
+import { isEdgeDeepSeekConfigured, streamEdgeDeepSeekChat } from './edgeDeepSeek.ts';
+import { buildAgentErrorReport, diagnoseStudioProject, type StudioDiagnostic } from '../../src/utils/studioDiagnostics.ts';
+import { applyStudioToolCalls, findClosestSnippetInFile, type StudioToolExecutionLog, type StudioToolFile } from '../../src/utils/studioTools.ts';
 import { formatSelectedElementContext } from './editContextHelper.ts';
 import { extractProjectFromHtml } from '../../src/utils/codeCompiler.ts';
-import {
-  EMBEDDED_SCRIPT_TAG_RE,
-  EMBEDDED_STYLE_TAG_RE,
-  SURROUNDING_QUOTES_RE,
-} from './agentRegex.ts';
+import { EMBEDDED_SCRIPT_TAG_RE, EMBEDDED_STYLE_TAG_RE, SURROUNDING_QUOTES_RE } from './agentRegex.ts';
 import { resolveAgentModelName } from './agentContextUtils.ts';
 import { CodeStreamParser } from './codeStreamParser.ts';
 import {
-  buildCompactDiff,
-  buildSystemPrompt,
-  buildUserMessages,
-  checkJsSyntaxWithVm,
-  classifyTask,
-  cleanInjectedHtmlTags,
-  collectRuntimeErrors,
-  FILE_LABEL,
-  formatFriendlyAiError,
-  resolveTaskTokenBudget,
-  type AgentChangeDiff,
-  type CodeAgentRequest,
-  type CodeAgentResult,
-  type CodeAgentStreamEvent,
-  type CodeAgentUsage,
+  buildCompactDiff, buildSystemPrompt, buildUserMessages, checkJsSyntaxWithVm, classifyTask,
+  cleanInjectedHtmlTags, collectRuntimeErrors, FILE_LABEL, formatFriendlyAiError, resolveTaskTokenBudget,
+  type AgentChangeDiff, type CodeAgentRequest, type CodeAgentResult, type CodeAgentStreamEvent, type CodeAgentUsage,
 } from './codeAgentSupport.ts';
 
-export {
-  formatFriendlyAiError,
-  type AgentChangeDiff,
-  type CodeAgentRequest,
-  type CodeAgentResult,
-  type CodeAgentStreamEvent,
-  type CodeAgentUsage,
-} from './codeAgentSupport.ts';
+export { formatFriendlyAiError, type AgentChangeDiff, type CodeAgentRequest, type CodeAgentResult, type CodeAgentStreamEvent, type CodeAgentUsage } from './codeAgentSupport.ts';
 
 const MAX_CONTINUATION_PASSES = 3;
 const MAX_REPAIR_PASSES = 2;
@@ -119,6 +84,7 @@ export async function streamCodeStudioAgent(
   let summaryText = '';
   let planStreamed = false;
   let planEnded = false;
+  let summaryStreamed = false;
   const changes: AgentChangeDiff[] = [];
   let lastFinishReason = '';
   let totalUsage: CodeAgentUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
@@ -140,11 +106,11 @@ export async function streamCodeStudioAgent(
       onEvent({ type: 'text_delta', delta });
     },
     onSummaryDelta: (delta) => {
+      summaryStreamed = true;
       if (planStreamed && !planEnded) {
         planEnded = true;
-        const sep = '\n\n';
-        summaryText += sep;
-        onEvent({ type: 'text_delta', delta: sep });
+        summaryText += '\n\n';
+        onEvent({ type: 'text_delta', delta: '\n\n' });
       }
       summaryText += delta;
       onEvent({ type: 'text_delta', delta });
@@ -511,6 +477,39 @@ export async function streamCodeStudioAgent(
     } catch {
       // Handled by honesty guard below
     }
+  }
+
+  // Dangling plan-only recovery: if the model only emitted a <plan> promise ("I'll read the code...")
+  // and stopped without delivering any <summary>, code edits, or post draft, finish the actual answer now!
+  const anyWorkDone =
+    workingFiles.html !== baseFiles.html ||
+    workingFiles.css !== baseFiles.css ||
+    workingFiles.js !== baseFiles.js ||
+    Boolean(postTitle || postCategory || postContent);
+  if (kind !== 'chat' && planStreamed && !summaryStreamed && !anyWorkDone && !abortSignal?.aborted) {
+    onEvent({ type: 'status', label: 'Finishing response…' });
+    try {
+      const filesCtx = (['html', 'css', 'js'] as StudioToolFile[])
+        .filter((f) => workingFiles[f].trim())
+        .map((f) => `--- ${FILE_LABEL[f]} ---\n${workingFiles[f].slice(0, 14000)}`)
+        .join('\n\n');
+      const sep = '\n\n';
+      summaryText += sep;
+      onEvent({ type: 'text_delta', delta: sep });
+      const res = await streamEdgeDeepSeekChat(
+        {
+          system: 'All workspace files are ALREADY provided below. Deliver the concrete, concise Markdown answer to the user right now without XML tags or further promises.',
+          messages: [{ role: 'user', content: `User request: ${params.prompt}\n\nYour opening note: ${summaryText.trim()}\n\n${filesCtx}` }],
+          model: edgeModelOverride, temperature: 0.25, maxOutputTokens: 2048, abortSignal,
+        },
+        { onTextDelta: (d) => { summaryStreamed = true; summaryText += d; onEvent({ type: 'text_delta', delta: d }); } }
+      );
+      totalUsage = {
+        inputTokens: totalUsage.inputTokens + res.usage.inputTokens,
+        outputTokens: totalUsage.outputTokens + res.usage.outputTokens,
+        totalTokens: totalUsage.totalTokens + res.usage.totalTokens,
+      };
+    } catch { /* Non-fatal */ }
   }
 
   // Split single-file HTML bundles if the model embedded <style>/<script> inside index.html

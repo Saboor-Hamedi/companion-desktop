@@ -52,7 +52,15 @@ export const WRITE_POST_INTENT_RE =
 
 /** Detects pure conversational questions / brainstorming that shouldn't mutate code or draft. */
 export const QUESTION_INTENT_RE =
-  /^\s*(what|why|how|when|where|who|which|can you explain|explain|tell me|describe|summarize|give me ideas|brainstorm|suggest titles|list|is there|are there|does this|do i)\b/i;
+  /^\s*(?:short\s+answer\s*[:,-]?\s*|quick\s+question\s*[:,-]?\s*)?(what|why|how|when|where|who|which|can you explain|explain|tell me|describe|summarize|give me ideas|brainstorm|suggest titles|list|is there|are there|does this|do i)\b/i;
+
+/** Detects read-only review, audit, critique, or "tell me how to improve" questions that should answer directly without editing files. */
+export const ADVISORY_QUESTION_RE =
+  /\b(short\s+answer|tell\s+me\s+(?:how|what|why|where|if)|how\s+(?:can|could|would|should)\s+(?:you|we|i)\s+(?:improve|make|fix|upgrade|polish)|what\s+(?:can|could|would|should)\s+(?:you|we|i)\s+(?:improve|fix|add|change)|check\s+(?:the|my|this)\s+(?:game|code|app|activity|deck|worksheet|project)|review\s+(?:the|my|this)|give\s+me\s+(?:feedback|suggestions|tips|ideas)|critique|audit|no\s+code\s+changes|don'?t\s+(?:edit|change|modify|write))\b/i;
+
+/** Detects explicit commands to apply/modify code right now (overrides advisory question detection). */
+export const EXPLICIT_APPLY_VERB_RE =
+  /\b(go\s+apply|apply\s+(?:them|it|all|these)|implement\s+(?:them|it|this)|update\s+(?:the|my|this)|change\s+(?:the|my|this)|add\s+(?:a|an|the)\s+\w+\s+to|fix\s+(?:it|this|the|all)|edit\s+(?:the|my|this)|rewrite|refactor|replace)\b/i;
 
 /** Detects explicit commands to mutate, fix, add, or update even if phrased as a question. */
 export const MUTATION_VERB_RE =

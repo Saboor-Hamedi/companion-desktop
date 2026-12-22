@@ -30,7 +30,9 @@ import {
 } from '../../src/utils/companionKit.ts';
 import { buildMascotAgentBrief } from '../../src/utils/mascots.ts';
 import {
+  ADVISORY_QUESTION_RE,
   DEBUG_INTENT_RE,
+  EXPLICIT_APPLY_VERB_RE,
   FRESH_DELIVERABLE_BUILD_RE,
   GREETING_ONLY_RE,
   INJECTED_SCRIPT_SRC_RE,
@@ -342,6 +344,14 @@ export function classifyTask(
   if (params.selectedElement && hasExisting) return 'edit';
 
   if (GREETING_ONLY_RE.test(clean)) return 'chat';
+  if (
+    ADVISORY_QUESTION_RE.test(clean) &&
+    !EXPLICIT_APPLY_VERB_RE.test(clean) &&
+    !WRITE_POST_INTENT_RE.test(clean) &&
+    !FRESH_DELIVERABLE_BUILD_RE.test(clean)
+  ) {
+    return 'chat';
+  }
   if (QUESTION_INTENT_RE.test(clean) && !MUTATION_VERB_RE.test(clean) && !DEBUG_INTENT_RE.test(clean)) {
     return 'chat';
   }
@@ -454,7 +464,7 @@ export function buildSystemPrompt(kind: TaskKind, hasAnyErrors: boolean): string
       mascotBrief,
       companionKitBrief,
       accuracyRule,
-      'Reply concisely and accurately in clean Markdown WITHOUT emitting XML tags or modifying files.',
+      'CRITICAL: ALL current workspace files are ALREADY provided in full below. Answer the user’s question or review DIRECTLY right now with specific, actionable points based on the actual code. NEVER write a promise like "I will read through the code..." and stop — deliver the complete answer immediately in concise Markdown WITHOUT XML tags or file edits.',
     ].join('\n');
   }
 

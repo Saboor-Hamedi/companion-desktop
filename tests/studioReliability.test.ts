@@ -346,4 +346,119 @@ describe('Studio Agent, Diagnostics, Compiler, SDK & Template Reliability (10 Fi
     assert.match(buildPrompt, /highway-rush/);
     assert.match(buildPrompt, /volcano-embers/);
   });
+
+  it('routes short-answer review and critique questions to direct chat without triggering a dead-stop edit plan', () => {
+    assert.equal(
+      classifyTask(
+        { prompt: 'short answer: check the game, tell me how can you improve it?' },
+        true,
+        false
+      ),
+      'chat'
+    );
+    assert.equal(
+      classifyTask(
+        { prompt: 'Review my Harbor Waves code and give me feedback, no code changes' },
+        true,
+        false
+      ),
+      'chat'
+    );
+    assert.equal(
+      classifyTask(
+        { prompt: 'Quick question: what makes this game feel sluggish?' },
+        true,
+        false
+      ),
+      'chat'
+    );
+
+    // Explicit edit or fix commands still route to edit/debug
+    assert.notEqual(
+      classifyTask(
+        { prompt: 'check the game and fix the collision bug right now' },
+        true,
+        false
+      ),
+      'chat'
+    );
+    assert.equal(
+      classifyTask({ prompt: 'go apply them all' }, true, false),
+      'edit'
+    );
+
+    const chatPrompt = buildSystemPrompt('chat', false);
+    assert.match(chatPrompt, /NEVER write a promise/i);
+  });
+
+  it('renders all 12 living environment scenes cleanly in both TypeScript and CompanionKit.scene runtime without errors', async () => {
+    const { drawCompanionScene } = await import('../src/utils/companionScenes.ts');
+    const mockGrad = { addColorStop: () => {} };
+    const noop = () => {};
+    const mockCtx = {
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineCap: 'butt',
+      font: '',
+      save: noop,
+      restore: noop,
+      translate: noop,
+      rotate: noop,
+      beginPath: noop,
+      closePath: noop,
+      moveTo: noop,
+      lineTo: noop,
+      quadraticCurveTo: noop,
+      arc: noop,
+      ellipse: noop,
+      rect: noop,
+      roundRect: noop,
+      fillRect: noop,
+      strokeRect: noop,
+      fill: noop,
+      stroke: noop,
+      fillText: noop,
+      createLinearGradient: () => mockGrad,
+      createRadialGradient: () => mockGrad,
+    } as unknown as CanvasRenderingContext2D;
+
+    for (const s of COMPANION_SCENES) {
+      assert.doesNotThrow(
+        () => drawCompanionScene(mockCtx, 640, 360, s.id, 2.5, { lite: false }),
+        `drawCompanionScene standard failed for ${s.id}`
+      );
+      assert.doesNotThrow(
+        () => drawCompanionScene(mockCtx, 640, 360, s.id, 2.5, { lite: true }),
+        `drawCompanionScene lite failed for ${s.id}`
+      );
+    }
+
+    // Also run all 12 scenes inside the offline VM runtime (both with and without ctx.roundRect)
+    const runtimeMarkup = buildCompanionKitRuntimeScript();
+    const scriptMatch = runtimeMarkup.match(/<script[^>]*>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch && scriptMatch[1]);
+    const sandbox: Record<string, unknown> = {
+      window: { addEventListener: () => {} },
+      document: { documentElement: { style: { setProperty: () => {} } }, body: null },
+    };
+    vm.runInNewContext(scriptMatch[1], sandbox, { filename: 'companionKitRuntime.js' });
+    const kit = (sandbox.window as {
+      CompanionKit: {
+        scene: { draw: (ctx: unknown, w: number, h: number, id: string, t: number, o?: unknown) => void };
+      };
+    }).CompanionKit;
+
+    const legacyCtx = { ...mockCtx, roundRect: undefined };
+    for (const s of COMPANION_SCENES) {
+      assert.doesNotThrow(
+        () => kit.scene.draw(mockCtx, 640, 360, s.id, 2.5, { lite: false }),
+        `CompanionKit.scene.draw failed for ${s.id}`
+      );
+      assert.doesNotThrow(
+        () => kit.scene.draw(legacyCtx, 640, 360, s.id, 2.5, { lite: true }),
+        `CompanionKit.scene.draw legacy fallback failed for ${s.id}`
+      );
+    }
+  });
 });

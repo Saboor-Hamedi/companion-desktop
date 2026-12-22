@@ -200,6 +200,7 @@ export function ThemesGalleryPanel({
                   key={scene.id}
                   type="button"
                   onClick={() => {
+                    elapsedRef.current = 1.6;
                     setSelectedId(scene.id);
                     setPlaying(true);
                   }}
