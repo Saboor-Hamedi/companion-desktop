@@ -55,6 +55,219 @@ export function isEdgeDeepSeekConfigured(): boolean {
   return isSupabaseConfigured() && useSupabaseEdgeFunctions();
 }
 
+const JSON_ENVELOPE_OPEN_RE = /^\s*\{\s*"(?:answer|reply|content)"\s*:\s*"/;
+const JSON_ENVELOPE_CLOSE_LOOKAHEAD_RE =
+  /^\s*(?:\}|,\s*"(?:followUps|reasoning|usage|finishReason|model)"|\s*$)/;
+
+/**
+ * Unwraps accidental or compat-mode JSON envelopes like `{"answer":"..."}` even
+ * when truncated mid-output or containing unescaped newlines/quotes inside HTML/JS.
+ */
+export function unwrapJsonAnswerEnvelope(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('{')) return raw;
+
+  if (trimmed.endsWith('}')) {
+    try {
+      const inner = JSON.parse(trimmed) as Record<string, unknown>;
+      if (typeof inner.answer === 'string' && inner.answer.trim()) {
+        return unwrapJsonAnswerEnvelope(inner.answer);
+      }
+      if (typeof inner.reply === 'string' && inner.reply.trim()) {
+        return unwrapJsonAnswerEnvelope(inner.reply);
+      }
+      if (typeof inner.content === 'string' && inner.content.trim()) {
+        return unwrapJsonAnswerEnvelope(inner.content);
+      }
+    } catch {
+      // Fall through to resilient scanner for truncated or unescaped JSON strings
+    }
+  }
+
+  const openMatch = raw.match(JSON_ENVELOPE_OPEN_RE);
+  if (!openMatch) return raw;
+
+  let out = '';
+  let i = openMatch[0].length;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === '\\' && i + 1 < raw.length) {
+      const next = raw[i + 1];
+      if (next === 'n') { out += '\n'; i += 2; continue; }
+      if (next === 'r') { out += '\r'; i += 2; continue; }
+      if (next === 't') { out += '\t'; i += 2; continue; }
+      if (next === '"') { out += '"'; i += 2; continue; }
+      if (next === '\\') { out += '\\'; i += 2; continue; }
+      if (next === '/') { out += '/'; i += 2; continue; }
+      if (next === 'b') { out += '\b'; i += 2; continue; }
+      if (next === 'f') { out += '\f'; i += 2; continue; }
+      if (next === 'u' && i + 5 < raw.length) {
+        const hex = raw.slice(i + 2, i + 6);
+        if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+          out += String.fromCharCode(parseInt(hex, 16));
+          i += 6;
+          continue;
+        }
+      }
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '"' && JSON_ENVELOPE_CLOSE_LOOKAHEAD_RE.test(raw.slice(i + 1))) {
+      break;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+/**
+ * Incremental SSE unwrapper that strips `{"answer":"..."}` envelopes in real time
+ * with zero latency overhead for normal non-JSON XML/Markdown streams.
+ */
+export class StreamingJsonEnvelopeUnwrapper {
+  private mode: 'detect' | 'passthrough' | 'inside_string' | 'done' = 'detect';
+  private prefixBuf = '';
+  private pendingEscape = '';
+  private quoteHold = '';
+  private readonly emit: (delta: string) => void;
+
+  constructor(emit: (delta: string) => void) {
+    this.emit = emit;
+  }
+
+  push(chunk: string): void {
+    if (!chunk || this.mode === 'done') return;
+    if (this.mode === 'passthrough') {
+      this.emit(chunk);
+      return;
+    }
+    if (this.mode === 'detect') {
+      this.prefixBuf += chunk;
+      const trimmedStart = this.prefixBuf.trimStart();
+      if (!trimmedStart) return;
+      if (trimmedStart[0] !== '{') {
+        this.mode = 'passthrough';
+        const out = this.prefixBuf;
+        this.prefixBuf = '';
+        this.emit(out);
+        return;
+      }
+      const openMatch = this.prefixBuf.match(JSON_ENVELOPE_OPEN_RE);
+      if (openMatch) {
+        this.mode = 'inside_string';
+        const rest = this.prefixBuf.slice(openMatch[0].length);
+        this.prefixBuf = '';
+        if (rest) this.feedString(rest);
+        return;
+      }
+      if (this.prefixBuf.length > 48 || trimmedStart.includes('\n')) {
+        this.mode = 'passthrough';
+        const out = this.prefixBuf;
+        this.prefixBuf = '';
+        this.emit(out);
+      }
+      return;
+    }
+    this.feedString(chunk);
+  }
+
+  finish(): void {
+    if (this.mode === 'detect' && this.prefixBuf) {
+      this.emit(unwrapJsonAnswerEnvelope(this.prefixBuf));
+      this.prefixBuf = '';
+      return;
+    }
+    if (this.mode === 'inside_string') {
+      if (this.pendingEscape) {
+        this.emit(this.pendingEscape);
+        this.pendingEscape = '';
+      }
+      // If quoteHold is just the closing `"` (and optional spaces/braces) at EOF, drop it cleanly.
+      if (this.quoteHold && !/^"\s*\}?\s*$/.test(this.quoteHold)) {
+        this.emit(this.quoteHold);
+      }
+      this.quoteHold = '';
+    }
+  }
+
+  private feedString(input: string): void {
+    let out = '';
+    let data = this.pendingEscape + input;
+    this.pendingEscape = '';
+    let i = 0;
+
+    if (this.quoteHold) {
+      data = this.quoteHold + data;
+      this.quoteHold = '';
+    }
+
+    while (i < data.length) {
+      const ch = data[i];
+      if (ch === '\\') {
+        if (i + 1 >= data.length) {
+          this.pendingEscape = '\\';
+          break;
+        }
+        const next = data[i + 1];
+        if (next === 'n') { out += '\n'; i += 2; continue; }
+        if (next === 'r') { out += '\r'; i += 2; continue; }
+        if (next === 't') { out += '\t'; i += 2; continue; }
+        if (next === '"') { out += '"'; i += 2; continue; }
+        if (next === '\\') { out += '\\'; i += 2; continue; }
+        if (next === '/') { out += '/'; i += 2; continue; }
+        if (next === 'b') { out += '\b'; i += 2; continue; }
+        if (next === 'f') { out += '\f'; i += 2; continue; }
+        if (next === 'u') {
+          if (i + 5 >= data.length) {
+            this.pendingEscape = data.slice(i);
+            break;
+          }
+          const hex = data.slice(i + 2, i + 6);
+          if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+            out += String.fromCharCode(parseInt(hex, 16));
+            i += 6;
+            continue;
+          }
+        }
+        out += ch;
+        i += 1;
+        continue;
+      }
+
+      if (ch === '"') {
+        const rest = data.slice(i + 1);
+        const restTrim = rest.trimStart();
+        if (!restTrim) {
+          // Hold trailing `"` across chunk boundary to check if `}` or `, "followUps"` arrives next
+          this.quoteHold = data.slice(i);
+          break;
+        }
+        if (restTrim[0] === '}') {
+          this.mode = 'done';
+          break;
+        }
+        if (restTrim[0] === ',') {
+          if (restTrim.length < 22 && /^,\s*"?[a-zA-Z]*$/.test(restTrim)) {
+            this.quoteHold = data.slice(i);
+            break;
+          }
+          if (/^,\s*"(?:followUps|reasoning|usage|finishReason|model)"\s*:/.test(restTrim)) {
+            this.mode = 'done';
+            break;
+          }
+        }
+      }
+
+      out += ch;
+      i += 1;
+    }
+
+    if (out) this.emit(out);
+  }
+}
+
 function extractTextFromJsonPayload(data: unknown): {
   text: string;
   reasoning?: string;
@@ -80,20 +293,8 @@ function extractTextFromJsonPayload(data: unknown): {
     text = choices[0].message.content;
   }
 
-  // Unwrap accidental JSON wrapper like {"answer":"<plan>..."}
-  const trimmed = text.trim();
-  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-    try {
-      const inner = JSON.parse(trimmed) as Record<string, unknown>;
-      if (typeof inner.answer === 'string' && inner.answer.trim()) {
-        text = inner.answer;
-      } else if (typeof inner.content === 'string' && inner.content.trim()) {
-        text = inner.content;
-      }
-    } catch {
-      // Keep original text
-    }
-  }
+  // Unwrap accidental/truncated JSON wrappers like {"answer":"<plan>..."}
+  text = unwrapJsonAnswerEnvelope(text);
 
   const reasoning =
     typeof obj.reasoning === 'string'
@@ -234,6 +435,9 @@ export async function streamEdgeDeepSeekChat(
   if (contentType.includes('text/event-stream') && res.body) {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
+    const unwrapper = new StreamingJsonEnvelopeUnwrapper((cleanDelta) => {
+      callbacks.onTextDelta(cleanDelta);
+    });
     let buffer = '';
     let finishReason = 'stop';
     let usage: EdgeDeepSeekUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
@@ -273,7 +477,7 @@ export async function streamEdgeDeepSeekChat(
           callbacks.onReasoningDelta(choice.delta.reasoning_content);
         }
         if (choice?.delta?.content) {
-          callbacks.onTextDelta(choice.delta.content);
+          unwrapper.push(choice.delta.content);
         }
         if (choice?.finish_reason) {
           finishReason = choice.finish_reason;
@@ -292,6 +496,7 @@ export async function streamEdgeDeepSeekChat(
       }
     }
 
+    unwrapper.finish();
     return { finishReason, usage };
   }
 

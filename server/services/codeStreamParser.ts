@@ -185,16 +185,27 @@ export class CodeStreamParser {
         }
 
         if (xmlMatch) {
+          const tag = xmlMatch[1].toLowerCase();
+          const fileAttr = normalizeStudioFileKey(xmlMatch[2]);
+          const selfClosing = xmlMatch[3] === '/';
+          const needsFileAttr = tag === 'file' || tag === 'edit' || tag === 'clear';
           const before = this.buffer.slice(0, xmlMatch.index);
+
+          // If a <file>/<edit>/<clear> tag lacks a valid file key, never flip seenStructuredOutput
+          // and drop subsequent content — skip only the unrecognized tag header safely.
+          if (needsFileAttr && !fileAttr) {
+            if (before && !this.seenStructuredOutput) {
+              this.cb.onSummaryDelta?.(before);
+            }
+            this.buffer = this.buffer.slice(xmlMatch.index + xmlMatch[0].length);
+            continue;
+          }
+
           if (before.trim() && !this.seenStructuredOutput) {
             this.cb.onSummaryDelta?.(before);
           }
           this.seenStructuredOutput = true;
           this.buffer = this.buffer.slice(xmlMatch.index + xmlMatch[0].length);
-
-          const tag = xmlMatch[1].toLowerCase();
-          const fileAttr = normalizeStudioFileKey(xmlMatch[2]);
-          const selfClosing = xmlMatch[3] === '/';
 
           if (tag === 'clear' && fileAttr) {
             this.cb.onClearFile?.(fileAttr);

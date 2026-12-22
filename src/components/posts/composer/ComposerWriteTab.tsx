@@ -19,6 +19,7 @@ import {
   PenLine,
   Quote,
   TextCursorInput,
+  Type,
   X,
 } from 'lucide-react';
 import type {
@@ -176,6 +177,7 @@ export function ComposerWriteTab({
 }: ComposerWriteTabProps) {
   const { preferences } = useTheme();
   const [previewMode, setPreviewMode] = useState(false);
+  const [formatBarOpen, setFormatBarOpen] = useState(false);
   const [textDir, setTextDir] = useState<'auto' | 'ltr' | 'rtl'>('auto');
   const [mediaOpen, setMediaOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -184,6 +186,9 @@ export function ComposerWriteTab({
   const [generating, setGenerating] = useState(false);
   const [stepLabel, setStepLabel] = useState('');
   const [selectedPassage, setSelectedPassage] = useState('');
+  const [activeFormats, setActiveFormats] = useState<
+    Partial<Record<'heading' | 'bold' | 'italic' | 'quote' | 'list' | 'code' | 'link', boolean>>
+  >({});
   const {
     messages: agentMessages,
     setMessages: setAgentMessages,
@@ -219,7 +224,48 @@ export function ComposerWriteTab({
     };
   }, [resizingAgent]);
 
-  /** Applies inline or line-prefix Markdown formatting cleanly around the current selection. */
+  /** Detects which Markdown formats are currently active at the cursor or selection. */
+  const computeActiveFormats = useCallback((text: string, start: number, end: number) => {
+    const selected = text.slice(start, end);
+    const before2 = text.slice(Math.max(0, start - 2), start);
+    const after2 = text.slice(end, end + 2);
+    const before1 = text.slice(Math.max(0, start - 1), start);
+    const after1 = text.slice(end, end + 1);
+
+    const lineStart = text.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+    const lineEndIdx = text.indexOf('\n', end);
+    const lineEnd = lineEndIdx === -1 ? text.length : lineEndIdx;
+    const touchedLines = text.slice(lineStart, lineEnd).split('\n');
+
+    const isBold =
+      (before2 === '**' && after2 === '**') ||
+      (selected.length >= 4 && selected.startsWith('**') && selected.endsWith('**'));
+    const isItalic =
+      ((before1 === '*' && after1 === '*' && !(before2 === '**' && after2 === '**')) ||
+        (selected.length >= 2 &&
+          selected.startsWith('*') &&
+          selected.endsWith('*') &&
+          !(selected.startsWith('**') && selected.endsWith('**'))));
+    const isCode =
+      (before1 === '`' && after1 === '`') ||
+      (selected.length >= 2 && selected.startsWith('`') && selected.endsWith('`'));
+    const isLink = /^\[[^\]]+\]\([^)]*\)$/.test(selected);
+    const isHeading = touchedLines.length > 0 && touchedLines.every((l) => /^#{1,3}\s/.test(l));
+    const isQuote = touchedLines.length > 0 && touchedLines.every((l) => /^>\s/.test(l));
+    const isList = touchedLines.length > 0 && touchedLines.every((l) => /^[-*]\s/.test(l));
+
+    return {
+      heading: isHeading,
+      bold: isBold,
+      italic: isItalic,
+      quote: isQuote,
+      list: isList,
+      code: isCode,
+      link: isLink,
+    };
+  }, []);
+
+  /** Toggles inline or line-prefix Markdown formatting on/off cleanly around the selection. */
   const applyMarkdownFormat = useCallback(
     (kind: 'heading' | 'bold' | 'italic' | 'quote' | 'list' | 'code' | 'link') => {
       const el = bodyRef.current;
@@ -228,64 +274,110 @@ export function ComposerWriteTab({
       const end = el.selectionEnd ?? content.length;
       const selected = content.slice(start, end);
 
-      let inserted = '';
+      let next = content;
       let cursorStart = start;
       let cursorEnd = end;
 
+      const toggleInlineMarker = (marker: string, fallback: string) => {
+        const mLen = marker.length;
+        const wrappedOutside =
+          start >= mLen &&
+          content.slice(start - mLen, start) === marker &&
+          content.slice(end, end + mLen) === marker &&
+          !(marker === '*' && content.slice(start - 2, start) === '**' && content.slice(end, end + 2) === '**');
+
+        if (wrappedOutside) {
+          next = `${content.slice(0, start - mLen)}${selected}${content.slice(end + mLen)}`;
+          cursorStart = start - mLen;
+          cursorEnd = end - mLen;
+          return;
+        }
+        const wrappedInside =
+          selected.length >= mLen * 2 &&
+          selected.startsWith(marker) &&
+          selected.endsWith(marker) &&
+          !(marker === '*' && selected.startsWith('**') && selected.endsWith('**'));
+        if (wrappedInside) {
+          const inner = selected.slice(mLen, selected.length - mLen);
+          next = `${content.slice(0, start)}${inner}${content.slice(end)}`;
+          cursorStart = start;
+          cursorEnd = start + inner.length;
+          return;
+        }
+        const inner = selected || fallback;
+        next = `${content.slice(0, start)}${marker}${inner}${marker}${content.slice(end)}`;
+        cursorStart = start + mLen;
+        cursorEnd = cursorStart + inner.length;
+      };
+
       if (kind === 'bold') {
-        const inner = selected || 'bold text';
-        inserted = `**${inner}**`;
-        cursorStart = start + 2;
-        cursorEnd = cursorStart + inner.length;
+        toggleInlineMarker('**', 'bold text');
       } else if (kind === 'italic') {
-        const inner = selected || 'italic text';
-        inserted = `*${inner}*`;
-        cursorStart = start + 1;
-        cursorEnd = cursorStart + inner.length;
+        toggleInlineMarker('*', 'italic text');
       } else if (kind === 'code') {
         if (selected.includes('\n')) {
-          inserted = `\`\`\`\n${selected}\n\`\`\``;
-          cursorStart = start + 4;
-          cursorEnd = cursorStart + selected.length;
+          if (selected.startsWith('```\n') && selected.endsWith('\n```')) {
+            const inner = selected.slice(4, -4);
+            next = `${content.slice(0, start)}${inner}${content.slice(end)}`;
+            cursorStart = start;
+            cursorEnd = start + inner.length;
+          } else {
+            next = `${content.slice(0, start)}\`\`\`\n${selected}\n\`\`\`${content.slice(end)}`;
+            cursorStart = start + 4;
+            cursorEnd = cursorStart + selected.length;
+          }
         } else {
-          const inner = selected || 'code';
-          inserted = `\`${inner}\``;
-          cursorStart = start + 1;
-          cursorEnd = cursorStart + inner.length;
+          toggleInlineMarker('`', 'code');
         }
       } else if (kind === 'link') {
-        const inner = selected || 'link text';
-        inserted = `[${inner}](https://)`;
-        cursorStart = start + inner.length + 3;
-        cursorEnd = cursorStart + 8;
+        const linkMatch = selected.match(/^\[([^\]]+)\]\([^)]*\)$/);
+        if (linkMatch) {
+          const inner = linkMatch[1];
+          next = `${content.slice(0, start)}${inner}${content.slice(end)}`;
+          cursorStart = start;
+          cursorEnd = start + inner.length;
+        } else {
+          const inner = selected || 'link text';
+          next = `${content.slice(0, start)}[${inner}](https://)${content.slice(end)}`;
+          cursorStart = start + inner.length + 3;
+          cursorEnd = cursorStart + 8;
+        }
       } else {
         const prefix = kind === 'heading' ? '## ' : kind === 'quote' ? '> ' : '- ';
-        const target = selected || (kind === 'heading' ? 'Section heading' : kind === 'quote' ? 'Quote' : 'List item');
-        inserted = target
-          .split('\n')
-          .map((line) => (line.startsWith(prefix) ? line : `${prefix}${line}`))
-          .join('\n');
-        cursorStart = start + prefix.length;
-        cursorEnd = start + inserted.length;
+        const lineStart = content.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+        const lineEndIdx = content.indexOf('\n', end);
+        const lineEnd = lineEndIdx === -1 ? content.length : lineEndIdx;
+        const block = content.slice(lineStart, lineEnd);
+        const lines = block.split('\n');
+        const allPrefixed = lines.every((l) => l.startsWith(prefix));
+        const toggledBlock = allPrefixed
+          ? lines.map((l) => l.slice(prefix.length)).join('\n')
+          : lines.map((l) => (l.startsWith(prefix) ? l : `${prefix}${l}`)).join('\n');
+        next = `${content.slice(0, lineStart)}${toggledBlock}${content.slice(lineEnd)}`;
+        cursorStart = lineStart;
+        cursorEnd = lineStart + toggledBlock.length;
       }
 
-      const next = `${content.slice(0, start)}${inserted}${content.slice(end)}`;
       onChangeContent(next);
+      setActiveFormats(computeActiveFormats(next, cursorStart, cursorEnd));
       window.requestAnimationFrame(() => {
         el.focus();
         el.setSelectionRange(cursorStart, cursorEnd);
       });
     },
-    [content, onChangeContent]
+    [computeActiveFormats, content, onChangeContent]
   );
 
-  /** Tracks selected prose (>= 8 chars) so the writer can surgically target it with the Agent. */
+  /** Tracks selected prose (>= 8 chars) and active Markdown formats at the cursor. */
   const syncSelection = useCallback(() => {
     const el = bodyRef.current;
     if (!el) return;
-    const raw = content.slice(el.selectionStart ?? 0, el.selectionEnd ?? 0).trim();
+    const start = el.selectionStart ?? 0;
+    const end = el.selectionEnd ?? 0;
+    const raw = content.slice(start, end).trim();
     setSelectedPassage(raw.length >= 8 ? raw.slice(0, 4000) : '');
-  }, [content]);
+    setActiveFormats(computeActiveFormats(content, start, end));
+  }, [computeActiveFormats, content]);
 
   /** Handles editor keyboard shortcuts (`Cmd/Ctrl+B`, `Cmd/Ctrl+I`, `Cmd/Ctrl+K`). */
   const handleBodyKeyDown = useCallback(
@@ -554,7 +646,7 @@ export function ComposerWriteTab({
             borderColor: 'var(--border-hairline)',
           }}
         >
-          {/* Left: Quiet Inline Markdown Formatting Controls (edit mode only) */}
+          {/* Left: Toggleable Markdown Formatting Controls (edit mode only) */}
           <div className="flex items-center gap-0.5">
             {previewMode ? (
               <span
@@ -564,20 +656,54 @@ export function ComposerWriteTab({
                 Reading preview
               </span>
             ) : (
-              formatButtons.map(({ kind, icon: Icon, label }) => (
+              <>
                 <button
-                  key={kind}
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => applyMarkdownFormat(kind)}
-                  title={label}
-                  aria-label={label}
-                  className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
-                  style={{ color: 'var(--text-secondary)' }}
+                  onClick={() => setFormatBarOpen((v) => !v)}
+                  aria-pressed={formatBarOpen}
+                  aria-label="Toggle formatting tools"
+                  title={formatBarOpen ? 'Hide formatting tools' : 'Show formatting tools'}
+                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-1.5 text-[11px] font-medium whitespace-nowrap transition-colors hover:bg-[var(--bg-muted)]"
+                  style={{
+                    backgroundColor: formatBarOpen ? 'var(--bg-muted)' : 'transparent',
+                    color: formatBarOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  }}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Type className="h-3 w-3" />
+                  <span>Format</span>
                 </button>
-              ))
+                {formatBarOpen && (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="mx-1 h-3.5 w-px"
+                      style={{ backgroundColor: 'var(--border-hairline)' }}
+                    />
+                    {formatButtons.map(({ kind, icon: Icon, label }) => {
+                      const isActive = Boolean(activeFormats[kind]);
+                      return (
+                        <button
+                          key={kind}
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => applyMarkdownFormat(kind)}
+                          aria-pressed={isActive}
+                          title={label}
+                          aria-label={label}
+                          className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
+                          style={{
+                            backgroundColor: isActive ? 'var(--bg-muted)' : 'transparent',
+                            color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
+                          }}
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                        </button>
+                      );
+                    })}
+                  </>
+                )}
+              </>
             )}
           </div>
 

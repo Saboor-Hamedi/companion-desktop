@@ -92,7 +92,7 @@ export const DEBUG_INTENT_RE =
 
 /** Matches opening Code Studio XML tags (`<title>`, `<analysis>`, `<plan>`, `<summary>`, `<file>`, `<edit>`, `<clear>`). */
 export const CODE_OPEN_XML_RE =
-  /<(title|analysis|plan|summary|file|edit|clear)(?:\s+[^>]*?(?:name|file|path|target)\s*=\s*["']?([^"'\s/>]+)["']?[^>]*|\s*?)(\/?)>/i;
+  /<(title|analysis|plan|summary|file|edit|clear)(?:\s+[^>]*?(?:name|file|path|target)\s*=\s*\\?["']?([^"'\s/>\\]+)\\?["']?[^>]*|\s*?)(\/?)>/i;
 
 /** Matches opening fenced code blocks (` ```html `, ` ```css `, ` ```js `, ` ```javascript `). */
 export const CODE_OPEN_FENCE_RE = /```(html|htm|css|js|javascript)\s*\n/i;

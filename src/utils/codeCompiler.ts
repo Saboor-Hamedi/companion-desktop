@@ -11,6 +11,7 @@
  */
 import type { StudioProjectFiles } from '../types/index.ts';
 import { EMPTY_STUDIO_FILES } from './codeTemplates.ts';
+import { buildCompanionKitRuntimeScript } from './companionKit.ts';
 import { buildMascotRuntimeScript } from './mascots.ts';
 
 export {
@@ -333,6 +334,7 @@ export function compileProjectToHtml(
     withConsoleBridge?: boolean;
     withCaptureScript?: boolean;
     withMascotKit?: boolean;
+    withCompanionKit?: boolean;
   } = {}
 ): string {
   const html = files.html.trim();
@@ -352,15 +354,22 @@ export function compileProjectToHtml(
       : '';
   const sourceUrlComment = options.withConsoleBridge ? '\n//# sourceURL=script.js' : '';
   const scriptBlock = safeJs ? `${offsetTag}<script>\n${safeJs}${sourceUrlComment}\n</script>` : '';
+  const needsCompanionKit =
+    options.withCompanionKit ||
+    /\bCompanionKit\b/.test(html) ||
+    /\bCompanionKit\b/.test(js);
   const needsMascotRuntime =
     options.withMascotKit ||
+    needsCompanionKit ||
     /\bCompanionMascots\b/.test(html) ||
     /\bCompanionMascots\b/.test(js);
   const mascotScript = needsMascotRuntime ? buildMascotRuntimeScript() : '';
+  const companionKitScript = needsCompanionKit ? buildCompanionKitRuntimeScript() : '';
   const headExtras = [
     options.withConsoleBridge ? SANDBOX_RUNTIME_SHIM : '',
     options.withConsoleBridge ? CONSOLE_BRIDGE_SCRIPT : '',
     mascotScript,
+    companionKitScript,
     styleBlock,
   ]
     .filter(Boolean)
@@ -421,23 +430,28 @@ export function extractProjectFromHtml(rawHtml: string): StudioProjectFiles {
   const cssParts: string[] = [];
   const jsParts: string[] = [];
 
-  let stripped = trimmed.replace(/<style[^>]*>([\s\S]*?)<\/style>/gi, (_m, inner: string) => {
-    const clean = inner.trim();
-    if (clean) cssParts.push(clean);
-    return '';
-  });
-
-  stripped = stripped.replace(/<script(?![^>]*\bsrc=)([^>]*)>([\s\S]*?)<\/script>/gi, (_m, attrs: string, inner: string) => {
-    const clean = inner.trim();
-    const isRuntime =
-      /data-companion-runtime/i.test(attrs) ||
-      clean.includes('__COMPANION_JS_OFFSET__') ||
-      clean.includes('companion:studio-console') ||
-      clean.includes('companion:capture-canvas') ||
-      clean.includes('window.CompanionMascots=');
-    if (clean && !isRuntime) {
-      jsParts.push(clean.replace(/\n?\/\/#\s*sourceURL=script\.js\s*$/i, '').trim());
+  let stripped = trimmed.replace(
+    /<script(?![^>]*\bsrc=)([^>]*)>([\s\S]*?)<\/script>/gi,
+    (_m, attrs: string, inner: string) => {
+      const clean = inner.trim();
+      const isRuntime =
+        /data-companion-runtime/i.test(attrs) ||
+        clean.includes('__COMPANION_JS_OFFSET__') ||
+        clean.includes('companion:studio-console') ||
+        clean.includes('companion:capture-canvas') ||
+        clean.includes('window.CompanionMascots=') ||
+        clean.includes('window.CompanionKit=');
+      if (clean && !isRuntime) {
+        jsParts.push(clean.replace(/\n?\/\/#\s*sourceURL=script\.js\s*$/i, '').trim());
+      }
+      return '';
     }
+  );
+
+  stripped = stripped.replace(/<style([^>]*)>([\s\S]*?)<\/style>/gi, (_m, attrs: string, inner: string) => {
+    const clean = inner.trim();
+    const isRuntimeStyle = /data-companion-runtime/i.test(attrs) || clean.includes('.ck-backdrop{');
+    if (clean && !isRuntimeStyle) cssParts.push(clean);
     return '';
   });
 

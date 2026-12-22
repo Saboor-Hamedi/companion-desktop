@@ -17,7 +17,7 @@ import {
   Eye,
   Gamepad2,
   Globe,
-  LayoutTemplate,
+  MoreHorizontal,
   PanelRightOpen,
   Redo2,
   Search,
@@ -490,29 +490,34 @@ export function CodeEditorPane({
             <button
               type="button"
               onClick={() => setTemplatesOpen((v) => !v)}
-              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-2 text-[11px] font-medium whitespace-nowrap transition-colors hover:bg-[var(--bg-muted)]"
+              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--bg-muted)]"
               style={{
                 color: templatesOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
                 backgroundColor: templatesOpen ? 'var(--bg-muted)' : 'transparent',
               }}
-              title="Load a starter template"
+              title="Project menu (Templates & Import)"
+              aria-label="Project menu"
               aria-expanded={templatesOpen}
               aria-haspopup="menu"
             >
-              <LayoutTemplate className="h-3 w-3 shrink-0" />
-              <span className="hidden xl:inline">Templates</span>
-              <ChevronDown className="h-2.5 w-2.5 opacity-70" />
+              <MoreHorizontal className="h-3.5 w-3.5" />
             </button>
 
             {templatesOpen && (
               <div
                 role="menu"
-                className="absolute right-0 top-full z-30 mt-1.5 w-48 overflow-hidden rounded-[7px] border p-1 shadow-lg"
+                className="absolute right-0 top-full z-30 mt-1.5 w-52 overflow-hidden rounded-[7px] border p-1 shadow-lg"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
                   borderColor: 'var(--border-hairline)',
                 }}
               >
+                <div
+                  className="px-2.5 pt-1 pb-1 text-[10px] font-medium"
+                  style={{ color: 'var(--text-tertiary)' }}
+                >
+                  Templates
+                </div>
                 <button
                   type="button"
                   role="menuitem"
@@ -526,7 +531,7 @@ export function CodeEditorPane({
                   <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: '#0f9d8a' }} />
                   <div className="min-w-0">
                     <div className="font-medium leading-tight">Nuri &amp; Rafi Quiz</div>
-                    <div className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                    <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
                       Live animated mascots
                     </div>
                   </div>
@@ -544,7 +549,7 @@ export function CodeEditorPane({
                   <Gamepad2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />
                   <div className="min-w-0">
                     <div className="font-medium leading-tight">Arcade Game</div>
-                    <div className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                    <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
                       Delta-timed canvas engine
                     </div>
                   </div>
@@ -562,37 +567,60 @@ export function CodeEditorPane({
                   <Globe className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />
                   <div className="min-w-0">
                     <div className="font-medium leading-tight">Interactive Page</div>
-                    <div className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                    <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
                       Clean responsive layout
                     </div>
                   </div>
                 </button>
+
+                <div
+                  className="my-1 h-px"
+                  style={{ backgroundColor: 'var(--border-hairline)' }}
+                />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setTemplatesOpen(false);
+                    fileInputRef.current?.click();
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-left text-[11px] transition-colors hover:bg-[var(--bg-muted)]"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <Upload className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />
+                  <div className="min-w-0">
+                    <div className="font-medium leading-tight">Import files…</div>
+                    <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
+                      HTML, CSS, or JS
+                    </div>
+                  </div>
+                </button>
+
+                {hasCode && (
+                  <>
+                    <div
+                      className="my-1 h-px"
+                      style={{ backgroundColor: 'var(--border-hairline)' }}
+                    />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setTemplatesOpen(false);
+                        onClearAll();
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-left text-[11px] transition-colors hover:bg-[var(--bg-muted)]"
+                      style={{ color: '#dc2626' }}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                      <span className="font-medium">Clear all files</span>
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
-
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-1.5 text-[11px] font-medium whitespace-nowrap transition-colors hover:bg-[var(--bg-muted)]"
-            style={{ color: 'var(--text-secondary)' }}
-            title="Import .html, .css, or .js files (or drag & drop onto editor)"
-          >
-            <Upload className="h-3 w-3 shrink-0" />
-            <span className="hidden xl:inline">Import</span>
-          </button>
-          {hasCode && (
-            <button
-              type="button"
-              onClick={onClearAll}
-              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--bg-muted)]"
-              style={{ color: 'var(--text-secondary)' }}
-              title="Clear all files"
-              aria-label="Clear all files"
-            >
-              <Trash2 className="h-3 w-3" />
-            </button>
-          )}
           {onClose && (
             <button
               type="button"

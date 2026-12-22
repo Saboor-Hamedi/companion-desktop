@@ -20,6 +20,7 @@ import {
   buildVerifiedWorkspaceFacts,
   compressConversationHistory,
 } from './agentContextUtils.ts';
+import { buildCompanionKitAgentBrief } from '../../src/utils/companionKit.ts';
 import { buildMascotAgentBrief } from '../../src/utils/mascots.ts';
 import {
   DEBUG_INTENT_RE,
@@ -398,12 +399,14 @@ export function buildSystemPrompt(kind: TaskKind, hasAnyErrors: boolean): string
   ].join('\n');
 
   const mascotBrief = buildMascotAgentBrief('code');
+  const companionKitBrief = buildCompanionKitAgentBrief();
 
   if (kind === 'chat') {
     return [
       'You are the Companion Code Studio AI Agent (3 files: `index.html`, `styles.css`, `script.js`).',
       linkedPostRule,
       mascotBrief,
+      companionKitBrief,
       accuracyRule,
       'Reply concisely and accurately in clean Markdown WITHOUT emitting XML tags or modifying files.',
     ].join('\n');
@@ -412,10 +415,11 @@ export function buildSystemPrompt(kind: TaskKind, hasAnyErrors: boolean): string
   const gameEngineStandards = [
     'GAME ENGINE, DESIGN & RUNTIME STANDARDS:',
     '- 3 files: `index.html` ("html", body markup only, NO `<link href="styles.css">` or `<script src="script.js">`), `styles.css` ("css", `box-sizing: border-box`, full-viewport `margin:0; width:100%; height:100%`), `script.js` ("js", 100% offline vanilla ES6+ JS, zero external CDNs).',
-    '- DESIGN CRAFT: Use CSS custom properties for a cohesive palette, high-contrast readable typography, crisp button hover/active/focus states, subtle transitions, clean spacing, responsive desktop + mobile layout, and polished HUD/overlays.',
+    '- DESIGN CRAFT: Use `CompanionKit.theme.apply(...)` + `CompanionKit.ui` (HUD, Start/End/Pause modals) + `CompanionKit.fx` (sounds/confetti) whenever building kids games, quizzes, or lessons so UI, themes, and modals are consistent and token-efficient.',
     '- Every DOM ID queried in `script.js` (`getElementById("X")`, `querySelector("#X")`) MUST match an exact `id="X"` present in `index.html` (or be null-guarded with `if (el)`). DOUBLE-CHECK every ID before closing `<file name="js">`.',
-    '- Canvas games: crisp sizing without breaking logical coordinates, clamped `dt = Math.min(0.05, ...)` in `requestAnimationFrame`, clean `menu`/`playing`/`gameover` state machine, instant full state reset on restart, keyboard (`e.preventDefault()` on Arrows/Space + `canvas.tabIndex = 0`) + pointer/touch input, zero NaN physics or runaway entity arrays.',
+    '- Canvas games: use `CompanionKit.game.setupCanvas` + `CompanionKit.game.loop` + `CompanionKit.game.touchControls` (or crisp clamped `dt = Math.min(0.05, ...)`), clean `menu`/`playing`/`gameover` state machine, instant full state reset on restart, keyboard (`e.preventDefault()` on Arrows/Space) + pointer/touch input, zero NaN physics or runaway entity arrays.',
     mascotBrief,
+    companionKitBrief,
     '- Zero TODOs, zero undefined variables, every brace/quote closed.',
   ].join('\n');
 

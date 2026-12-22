@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import vm from 'node:vm';
 import {
   buildVerifiedWorkspaceFacts,
   compressConversationHistory,
@@ -13,6 +14,10 @@ import {
   formatFriendlyAiError,
 } from '../server/services/codeAgentSupport.ts';
 import { CodeStreamParser } from '../server/services/codeStreamParser.ts';
+import {
+  StreamingJsonEnvelopeUnwrapper,
+  unwrapJsonAnswerEnvelope,
+} from '../server/services/edgeDeepSeek.ts';
 import { applyDraftEdit } from '../server/services/writeAgent.ts';
 import { applyStudioToolCalls } from '../src/utils/studioTools.ts';
 import {
@@ -30,6 +35,15 @@ import {
   extractProjectFromHtml,
   STARTER_TEMPLATES,
 } from '../src/utils/codeCompiler.ts';
+import {
+  ADAB_MANNERS,
+  buildCompanionKitRuntimeScript,
+  COMPANION_THEMES,
+  DAILY_DUAS,
+  FIVE_PILLARS,
+  HIJAIYAH_LETTERS,
+  WUDU_STEPS,
+} from '../src/utils/companionKit.ts';
 import {
   buildMascotAgentBrief,
   renderMascotSvg,
@@ -319,5 +333,91 @@ describe('Code Studio Diff & Intent Classification', () => {
     assert.equal(diff.removed, 2);
     assert.equal(diff.startLine, 2);
     assert.equal(diff.endLine, 18);
+  });
+
+  it('unwraps truncated, unescaped, and streaming {"answer":"..."} JSON envelopes without dropping code files', () => {
+    const truncated =
+      '{"answer":"I\'m building a runner starring Rafi.\\n<file name=\\"html\\"><canvas id=\\"game\\"></canvas></file>';
+    const unwrapped = unwrapJsonAnswerEnvelope(truncated);
+    assert.equal(
+      unwrapped,
+      'I\'m building a runner starring Rafi.\n<file name="html"><canvas id="game"></canvas></file>'
+    );
+
+    const unescapedNewline =
+      '{"answer":"Line 1\n<file name="js">say("Hi", "wave");</file>"}';
+    assert.equal(
+      unwrapJsonAnswerEnvelope(unescapedNewline),
+      'Line 1\n<file name="js">say("Hi", "wave");</file>'
+    );
+
+    // Streaming SSE chunks wrapped in {"answer":"..."} must feed clean XML into CodeStreamParser
+    const streamedPayload =
+      '{"answer":"<plan>Building Rafi runner.</plan>\\n<file name=\\"html\\"><div id=\\"rafi\\"></div></file>\\n<file name=\\"js\\">say(\\"Salam\\", \\"wave\\");</file>\\n<summary>Ready!</summary>","followUps":["Add sound?"]}';
+    const capturedFiles: Record<string, string> = {};
+    let streamedText = '';
+    const parser = new CodeStreamParser({
+      onPlanDelta: (d) => { streamedText += d; },
+      onSummaryDelta: (d) => { streamedText += d; },
+      onFileComplete: (file, code) => { capturedFiles[file] = code; },
+    });
+    const unwrapper = new StreamingJsonEnvelopeUnwrapper((delta) => parser.push(delta));
+    for (let i = 0; i < streamedPayload.length; i += 7) {
+      unwrapper.push(streamedPayload.slice(i, i + 7));
+    }
+    unwrapper.finish();
+    parser.finish();
+
+    assert.doesNotMatch(streamedText, /\{"answer"/);
+    assert.match(streamedText, /Building Rafi runner/);
+    assert.equal(capturedFiles.html, '<div id="rafi"></div>');
+    assert.equal(capturedFiles.js, 'say("Salam", "wave");');
+  });
+
+  it('bundles valid CompanionKit runtime (themes, modals, HUD, FX, 28 Hijaiyah, Duas, Wudu, Pillars, Adab) and strips cleanly on extraction', () => {
+    assert.equal(HIJAIYAH_LETTERS.length, 28);
+    assert.equal(HIJAIYAH_LETTERS[0].char, 'ا');
+    assert.equal(HIJAIYAH_LETTERS[27].char, 'ي');
+    assert.equal(FIVE_PILLARS.length, 5);
+    assert.equal(WUDU_STEPS.length, 8);
+    assert.ok(DAILY_DUAS.length >= 8);
+    assert.ok(ADAB_MANNERS.length >= 8);
+    assert.equal(Object.keys(COMPANION_THEMES).length, 5);
+
+    // Verify generated browser runtime script has zero JS syntax errors in V8
+    const runtimeMarkup = buildCompanionKitRuntimeScript();
+    const scriptMatch = runtimeMarkup.match(/<script[^>]*>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch && scriptMatch[1]);
+    assert.doesNotThrow(() => new vm.Script(scriptMatch[1], { filename: 'companionKit.js' }));
+
+    // Verify auto-injection of BOTH CompanionKit & CompanionMascots and spotless extraction back
+    const compiled = compileProjectToHtml(
+      {
+        html: '<canvas id="game"></canvas>',
+        css: '#game { margin: 0 auto; }',
+        js: 'CompanionKit.theme.apply("lantern-night");\nCompanionKit.ui.showStart({ title: "Iqra Runner", mascot: "rafi" });',
+      },
+      { title: 'Iqra Runner' }
+    );
+    assert.match(compiled, /window\.CompanionKit=/);
+    assert.match(compiled, /window\.CompanionMascots=/);
+
+    const extracted = extractProjectFromHtml(compiled);
+    assert.equal(extracted.css, '#game { margin: 0 auto; }');
+    assert.doesNotMatch(extracted.css, /\.ck-backdrop/);
+    assert.doesNotMatch(extracted.js, /window\.CompanionKit=/);
+    assert.doesNotMatch(extracted.js, /window\.CompanionMascots=/);
+    assert.match(extracted.js, /CompanionKit\.theme\.apply/);
+
+    // Verify Code Studio Agent knows all 5 CompanionKit namespaces across chat & build modes
+    const buildPrompt = buildSystemPrompt('build', false);
+    const chatPrompt = buildSystemPrompt('chat', false);
+    for (const prompt of [buildPrompt, chatPrompt]) {
+      assert.match(prompt, /CompanionKit\.theme/);
+      assert.match(prompt, /CompanionKit\.ui/);
+      assert.match(prompt, /CompanionKit\.fx/);
+      assert.match(prompt, /CompanionKit\.data/);
+      assert.match(prompt, /CompanionKit\.game/);
+    }
   });
 });
