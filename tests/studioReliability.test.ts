@@ -13,7 +13,12 @@ import {
   extractProjectFromHtml,
   STARTER_TEMPLATES,
 } from '../src/utils/codeCompiler.ts';
-import { buildCompanionKitRuntimeScript, COMPANION_THEMES } from '../src/utils/companionKit.ts';
+import {
+  buildCompanionKitRuntimeScript,
+  COMPANION_SCENES,
+  COMPANION_THEMES,
+} from '../src/utils/companionKit.ts';
+import { applySceneThemeToProject } from '../src/utils/companionScenes.ts';
 import { diagnoseStudioProject } from '../src/utils/studioDiagnostics.ts';
 import { normalizeStudioFileKey } from '../src/utils/studioTools.ts';
 
@@ -298,5 +303,47 @@ describe('Studio Agent, Diagnostics, Compiler, SDK & Template Reliability (10 Fi
       slides: [{ layout: 'title', title: 'Keynote Cover', subtitle: 'Swiss precision deck' }],
     });
     assert.ok(pptx.buffer.length > 2000);
+  });
+
+  it('provides 12 lightweight animated environments in CompanionKit.scene and applies them cleanly to projects', () => {
+    assert.equal(COMPANION_SCENES.length, 12);
+    for (const s of COMPANION_SCENES) {
+      assert.ok(COMPANION_THEMES[s.pairedTheme], `Missing pairedTheme for ${s.id}`);
+    }
+
+    const runtimeMarkup = buildCompanionKitRuntimeScript();
+    const scriptMatch = runtimeMarkup.match(/<script[^>]*>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch && scriptMatch[1]);
+    const sandbox: Record<string, unknown> = {
+      window: { addEventListener: () => {} },
+      document: { documentElement: { style: { setProperty: () => {} } }, body: null },
+    };
+    vm.runInNewContext(scriptMatch[1], sandbox, { filename: 'companionKitRuntime.js' });
+    const kit = (sandbox.window as {
+      CompanionKit: {
+        scene: { list: () => Array<{ id: string }>; draw: (...a: unknown[]) => void; mount: (...a: unknown[]) => unknown };
+      };
+    }).CompanionKit;
+    assert.equal(kit.scene.list().length, 12);
+    assert.equal(typeof kit.scene.draw, 'function');
+    assert.equal(typeof kit.scene.mount, 'function');
+
+    const highway = COMPANION_SCENES.find((s) => s.id === 'highway-rush')!;
+    const created = applySceneThemeToProject({ html: '', css: '', js: '' }, highway);
+    assert.equal(created.createdStarter, true);
+    assert.match(created.files.js, /CompanionKit\.scene\.draw\(ctx, W, H, 'highway-rush', elapsed\)/);
+    const diag = diagnoseStudioProject(created.files, { checkJsSyntax: checkJsSyntaxWithVm });
+    assert.equal(diag.ok, true, `Generated scene starter failed diagnostics: ${diag.errors.join('; ')}`);
+
+    const volcano = COMPANION_SCENES.find((s) => s.id === 'volcano-embers')!;
+    const swapped = applySceneThemeToProject(created.files, volcano);
+    assert.equal(swapped.createdStarter, false);
+    assert.match(swapped.files.js, /'volcano-embers'/);
+    assert.match(swapped.files.js, /CompanionKit\.theme\.apply\('retro-pixel'\)/);
+
+    const buildPrompt = buildSystemPrompt('build', false);
+    assert.match(buildPrompt, /CompanionKit\.scene/);
+    assert.match(buildPrompt, /highway-rush/);
+    assert.match(buildPrompt, /volcano-embers/);
   });
 });

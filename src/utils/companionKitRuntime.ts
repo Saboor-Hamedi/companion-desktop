@@ -22,6 +22,7 @@ import {
   buildCompanionKitExtraJs,
   COMPANION_KIT_EXTRA_CSS,
 } from './companionKitModules.ts';
+import { buildCompanionSceneRuntimeJs } from './companionSceneRuntime.ts';
 
 const COMPANION_KIT_CSS = `
 :root{--ck-bg:#f8fafc;--ck-bg-grad:#f8fafc;--ck-surface:#ffffff;--ck-surface-soft:#f1f5f9;--ck-border:#e2e8f0;--ck-text:#0f172a;--ck-muted:#475569;--ck-accent:#1d4ed8;--ck-accent-2:#0f766e;--ck-accent-ink:#ffffff;--ck-success:#047857;--ck-warn:#b45309;--ck-danger:#b91c1c;--ck-radius:8px;--ck-shadow:0 1px 2px rgba(15,23,42,0.06),0 8px 24px rgba(15,23,42,0.05);--ck-font-display:'Plus Jakarta Sans','DM Sans',system-ui,-apple-system,'Segoe UI',Tahoma,'Noto Naskh Arabic',sans-serif;--ck-font:'Plus Jakarta Sans','DM Sans',system-ui,-apple-system,'Segoe UI',Tahoma,'Noto Naskh Arabic',sans-serif;}
@@ -105,6 +106,7 @@ export function buildCompanionKitRuntimeScript(): string {
     '<\\/style>'
   );
   const extraJs = buildCompanionKitExtraJs().replace(/<\/script>/gi, '<\\/script>');
+  const sceneJs = buildCompanionSceneRuntimeJs().replace(/<\/script>/gi, '<\\/script>');
 
   return `<style data-companion-runtime="1">${safeCss}</style>
 <script data-companion-runtime="1">(function(){
@@ -591,6 +593,7 @@ export function buildCompanionKitRuntimeScript(): string {
   }
 
   ${extraJs}
+  ${sceneJs}
 
   window.CompanionKit={
     theme:{
@@ -652,6 +655,11 @@ export function buildCompanionKitRuntimeScript(): string {
     },
     worksheet:{
       mount:mountWorksheet
+    },
+    scene:{
+      draw:drawScene,
+      mount:mountScene,
+      list:function(){return clone(SCENE_CATALOG);}
     }
   };
 })();</script>`;

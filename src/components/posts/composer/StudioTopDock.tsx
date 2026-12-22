@@ -5,9 +5,9 @@
  * Modularization rule: keep every source file strictly <= 700 lines.
  */
 import React from 'react';
-import { ArrowLeft, Code2, PenLine } from 'lucide-react';
+import { ArrowLeft, Code2, Layers, PenLine } from 'lucide-react';
 
-export type StudioTab = 'write' | 'code';
+export type StudioTab = 'write' | 'code' | 'themes';
 
 export interface StudioTopDockProps {
   activeTab: StudioTab;
@@ -52,6 +52,7 @@ export function StudioTopDock({
   }> = [
     { id: 'write', label: 'Write', icon: PenLine, badge: hasWriting },
     { id: 'code', label: 'Code Studio', icon: Code2, badge: hasCode },
+    { id: 'themes', label: 'Themes', icon: Layers },
   ];
 
   return (

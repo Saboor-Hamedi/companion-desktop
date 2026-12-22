@@ -27,6 +27,15 @@ export {
   type PillarItem,
   type WuduStepItem,
 } from './companionKitData.ts';
+export {
+  COMPANION_SCENES,
+  COMPANION_SCENE_MAP,
+  drawCompanionScene,
+  type CompanionSceneId,
+  type CompanionSceneSpec,
+  type SceneCategory,
+  type SceneDrawOptions,
+} from './companionScenes.ts';
 export { buildCompanionKitRuntimeScript } from './companionKitRuntime.ts';
 
 /**
@@ -65,6 +74,10 @@ export function buildCompanionKitAgentBrief(): string {
     '- **Printable & Auto-Graded Worksheets / Exams (`CompanionKit.worksheet`)** — ALWAYS use for worksheets, Cambridge papers, exams, homework sheets:',
     '  * `CompanionKit.worksheet.mount("app", { title, subject, stage, duration, instructions, theme, sections: [...] })` with section types: `"callout"`, `"mcq"`, `"fill"`, `"matching"`, `"short-answer"`, `"table"`.',
     '- **Vector Icons, Sprites & Scene Backdrops (`CompanionKit.assets`)**: `icon(name, { size, color })`, `drawBackdrop(ctx, w, h, "meadow"|"space"|"desert"|"lab"|"classroom")`, `drawSprite(ctx, "star"|"gem"|"coin"|"heart"|"planet", x, y, size, { color })`.',
+    '- **12 Live Animated Environments (`CompanionKit.scene` — lightweight procedural 2D Canvas, zero external assets)**: Use for living game worlds, atmospheric backdrops & animated scenes instead of flat solid colors:',
+    '  * IDs: `"meadow-clouds"` (drifting clouds & hills), `"highway-rush"` (3D moving sunset road), `"volcano-embers"` (rising fire embers & lava glow), `"deep-space"` (3-layer starfield & ringed planet), `"ocean-waves"` (animated sea waves & sail), `"desert-caravan"` (golden dunes & drifting sand), `"lantern-twilight"` (crescent moon & swaying lanterns), `"snowfall-pine"` (alpine snow & pines), `"forest-fireflies"` (canopy rays & glowing fireflies), `"rainy-city"` (lit skyline & rain), `"science-grid"` (lab grid & live sine waves), `"tabletop-felt"` (tournament baize & overhead lamp).',
+    '  * Inside a 2D canvas loop: `CompanionKit.scene.draw(ctx, width, height, "highway-rush", elapsedSec, { lite: false })`.',
+    '  * Behind any HTML quiz/page: `const bg = CompanionKit.scene.mount(document.body, "meadow-clouds", { lite: true })` (auto-pauses when hidden; supports `bg.setScene(id)`, `bg.pause()`, `bg.destroy()`).',
   ].join('\n');
 }
 

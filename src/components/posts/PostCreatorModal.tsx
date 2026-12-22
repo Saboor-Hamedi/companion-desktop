@@ -28,6 +28,11 @@ import { loadLocalStudioDraft } from '../../utils/studioDrafts.ts';
 import { summarizeStudioArchitecture } from '../../utils/studioTools.ts';
 import { canManagePosts, isAdmin } from '../../utils/roles.ts';
 import { CodeStudioPanel } from './CodeStudioPanel.tsx';
+import { ThemesGalleryPanel } from './studio/ThemesGalleryPanel.tsx';
+import {
+  applySceneThemeToProject,
+  type CompanionSceneSpec,
+} from '../../utils/companionScenes.ts';
 import {
   ComposerWriteTab,
   type PendingUploadFile,
@@ -48,7 +53,7 @@ function readSavedStudioTab(): StudioTab {
   if (typeof window === 'undefined') return 'write';
   try {
     const saved = window.localStorage.getItem(STUDIO_TAB_STORAGE_KEY);
-    if (saved === 'write' || saved === 'code') return saved;
+    if (saved === 'write' || saved === 'code' || saved === 'themes') return saved;
   } catch {
     // Ignore storage restrictions
   }
@@ -599,6 +604,26 @@ export function PostCreatorModal({
           }}
           onOpenWriteTab={() => selectTab('write')}
           onCaptureCover={handleCaptureCover}
+          onNotify={notify}
+        />
+      </div>
+
+      <div className={activeTab === 'themes' ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'}>
+        <ThemesGalleryPanel
+          active={activeTab === 'themes'}
+          onApplyToStudio={(scene: CompanionSceneSpec) => {
+            const { files: nextFiles, createdStarter } = applySceneThemeToProject(studioFiles, scene);
+            handleStudioFilesChange(nextFiles);
+            if (createdStarter && !title.trim()) setTitle(scene.name);
+            selectTab('code');
+            notify(
+              createdStarter ? `${scene.name} starter ready` : `Applied ${scene.name}`,
+              createdStarter
+                ? 'Loaded a playable canvas with this live animated environment. Click Run Preview to test it.'
+                : 'Updated your Code Studio project with this environment and palette. Click Run Preview to see it live.',
+              'success'
+            );
+          }}
           onNotify={notify}
         />
       </div>
