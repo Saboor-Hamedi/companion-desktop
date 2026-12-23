@@ -278,21 +278,39 @@ export function buildCompanionSceneRuntimeJs(): string {
     opts=opts||{};
     var host=typeof target==='string'?document.getElementById(target):target;
     if(!host)return null;
-    var canvas=host.tagName==='CANVAS'?host:document.createElement('canvas');
-    if(host!==canvas){
-      canvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0;';
-      if(getComputedStyle(host).position==='static')host.style.position='relative';
-      host.insertBefore(canvas,host.firstChild);
+    var isBody=host===document.body||host===document.documentElement;
+    var canvas=host.tagName==='CANVAS'?host:null;
+    if(!canvas){
+      var prev=host.querySelector(':scope > canvas[data-ck-scene-bg="1"]');
+      if(prev&&prev.parentNode)prev.parentNode.removeChild(prev);
+      canvas=document.createElement('canvas');
+      canvas.setAttribute('data-ck-scene-bg','1');
+      if(isBody){
+        canvas.style.cssText='position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:-1;';
+        document.body.style.background='transparent';
+        document.body.appendChild(canvas);
+      }else{
+        canvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0;';
+        if(getComputedStyle(host).position==='static')host.style.position='relative';
+        host.style.isolation='isolate';
+        host.insertBefore(canvas,host.firstChild);
+      }
     }
     var ctx=canvas.getContext('2d');
     var activeId=id||'meadow-clouds';
     var running=true,rafId=0,last=0,elapsed=0;
-    function resize(){
+    function getDims(){
+      if(isBody)return {w:Math.max(320,window.innerWidth||640),h:Math.max(200,window.innerHeight||360)};
       var r=canvas.getBoundingClientRect();
+      return {w:Math.max(1,Math.round(r.width||host.clientWidth||640)),h:Math.max(1,Math.round(r.height||host.clientHeight||360))};
+    }
+    function resize(){
+      var d=getDims();
       var dpr=opts.lite?1:Math.min(window.devicePixelRatio||1,1.5);
-      canvas.width=Math.max(1,Math.round((r.width||640)*dpr));
-      canvas.height=Math.max(1,Math.round((r.height||360)*dpr));
+      canvas.width=Math.max(1,Math.round(d.w*dpr));
+      canvas.height=Math.max(1,Math.round(d.h*dpr));
       if(ctx)ctx.setTransform(dpr,0,0,dpr,0,0);
+      if(ctx)drawScene(ctx,d.w,d.h,activeId,elapsed,opts);
     }
     function tick(now){
       if(!running)return;
@@ -300,19 +318,22 @@ export function buildCompanionSceneRuntimeJs(): string {
       var dt=Math.min(0.05,(now-last)/1000);last=now;
       if(!document.hidden){
         elapsed+=dt;
-        var r=canvas.getBoundingClientRect();
-        drawScene(ctx,r.width||640,r.height||360,activeId,elapsed,opts);
+        var d=getDims();
+        if(Math.abs(canvas.width-Math.round(d.w*(opts.lite?1:Math.min(window.devicePixelRatio||1,1.5))))>2){resize();}
+        drawScene(ctx,d.w,d.h,activeId,elapsed,opts);
       }
       rafId=requestAnimationFrame(tick);
     }
     resize();
     window.addEventListener('resize',resize);
+    var ro=(!isBody&&typeof ResizeObserver!=='undefined')?new ResizeObserver(resize):null;
+    if(ro)ro.observe(host);
     rafId=requestAnimationFrame(tick);
     return {
       setScene:function(nextId){activeId=nextId||activeId;},
       pause:function(){running=false;if(rafId)cancelAnimationFrame(rafId);},
       resume:function(){if(!running){running=true;last=0;rafId=requestAnimationFrame(tick);}},
-      destroy:function(){running=false;if(rafId)cancelAnimationFrame(rafId);window.removeEventListener('resize',resize);if(host!==canvas&&canvas.parentNode)canvas.parentNode.removeChild(canvas);}
+      destroy:function(){running=false;if(rafId)cancelAnimationFrame(rafId);window.removeEventListener('resize',resize);if(ro)ro.disconnect();if(host!==canvas&&canvas.parentNode)canvas.parentNode.removeChild(canvas);}
     };
   }
   `;

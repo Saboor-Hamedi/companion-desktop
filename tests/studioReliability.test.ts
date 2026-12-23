@@ -491,14 +491,30 @@ describe('Studio Agent, Diagnostics, Compiler, SDK & Template Reliability (10 Fi
 
     const pdf = await generatePdfBuffer(richPayload);
     assert.equal(pdf.filename, 'photosynthesis-solar-energy.pdf');
-    assert.ok(pdf.buffer.length > 5000, 'PDF buffer should contain all 13 vector pages');
+    assert.ok(pdf.buffer.length > 12000, 'PDF buffer should contain all 13 vector pages + embedded PNG artwork');
     assert.equal(pdf.buffer.subarray(0, 5).toString('ascii'), '%PDF-');
+    assert.ok(
+      pdf.buffer.toString('latin1').includes('/Subtype /Image'),
+      'PDF should embed full-color PNG artwork on cover and visual slides'
+    );
 
     const pptx = await generatePptxBuffer(richPayload);
     assert.equal(pptx.filename, 'photosynthesis-solar-energy.pptx');
-    assert.ok(pptx.buffer.length > 10000, 'PPTX buffer should contain native charts, timelines, and visual slides');
-    // PPTX is a ZIP archive starting with PK\x03\x04
+    assert.ok(pptx.buffer.length > 20000, 'PPTX buffer should contain animated GIFs, native charts, timelines, and visual slides');
     assert.equal(pptx.buffer.subarray(0, 2).toString('ascii'), 'PK');
+
+    // Inspect the actual PPTX zip archive for real looping GIF89a media + OOXML transitions & entrance animations
+    const JSZip = (await import('jszip')).default;
+    const zip = await JSZip.loadAsync(pptx.buffer);
+    const gifFiles = Object.keys(zip.files).filter((p) => /^ppt\/media\/.+\.gif$/i.test(p));
+    assert.ok(gifFiles.length >= 2, `Expected embedded animated GIFs on cover & visual slides, found ${gifFiles.length}`);
+    const firstGif = await zip.file(gifFiles[0])!.async('nodebuffer');
+    assert.equal(firstGif.subarray(0, 6).toString('ascii'), 'GIF89a');
+    assert.ok(firstGif.includes(Buffer.from('NETSCAPE2.0', 'ascii')), 'Embedded GIF must loop infinitely (NETSCAPE2.0)');
+
+    const slide1Xml = await zip.file('ppt/slides/slide1.xml')!.async('string');
+    assert.match(slide1Xml, /<p:transition\b/, 'Downloaded PPTX slide must contain native OOXML <p:transition>');
+    assert.match(slide1Xml, /<p:timing>/, 'Downloaded PPTX slide must contain native OOXML <p:timing> entrance animations');
 
     const runtimeMarkup = buildCompanionKitRuntimeScript();
     const scriptMatch = runtimeMarkup.match(/<script[^>]*>([\s\S]*?)<\/script>/);
@@ -508,4 +524,41 @@ describe('Studio Agent, Diagnostics, Compiler, SDK & Template Reliability (10 Fi
     assert.match(scriptMatch[1], /renderDeckChart/);
     assert.doesNotThrow(() => new vm.Script(scriptMatch[1], { filename: 'companionKitRuntime.js' }));
   });
+
+  it('applies living environment themes cleanly onto all 5 starter templates (quiz, game, website, slideDeck, worksheet) with zero errors', () => {
+    const sampleScenes = [
+      COMPANION_SCENES.find((s) => s.id === 'highway-rush')!,
+      COMPANION_SCENES.find((s) => s.id === 'volcano-embers')!,
+      COMPANION_SCENES.find((s) => s.id === 'ocean-waves')!,
+      COMPANION_SCENES.find((s) => s.id === 'lantern-twilight')!,
+    ];
+
+    for (const scene of sampleScenes) {
+      for (const [key, tpl] of Object.entries(STARTER_TEMPLATES)) {
+        const res = applySceneThemeToProject(tpl.files, scene);
+        assert.equal(res.createdStarter, false);
+        assert.doesNotThrow(
+          () => new vm.Script(res.files.js, { filename: `${key}-${scene.id}.js` }),
+          `JS syntax error after applying ${scene.id} to ${key}`
+        );
+        const diag = diagnoseStudioProject(res.files);
+        const errCount = diag.diagnostics.filter((d) => d.severity === 'error').length;
+        assert.equal(
+          errCount,
+          0,
+          `Unexpected diagnostics errors after applying ${scene.id} to ${key}: ${JSON.stringify(diag.diagnostics)}`
+        );
+        if (key === 'slideDeck') {
+          assert.match(res.files.js, new RegExp(`backdropScene:\\s*'${scene.id}'`));
+          assert.match(res.files.js, new RegExp(`theme:\\s*'${scene.pairedTheme}'`));
+          assert.doesNotMatch(res.files.js, /CompanionKit\.scene\.mount\(\s*document\.body/);
+        }
+        if (key === 'worksheet') {
+          assert.match(res.files.js, new RegExp(`theme:\\s*'${scene.pairedTheme}'`));
+          assert.doesNotMatch(res.files.js, /CompanionKit\.scene\.mount\(\s*document\.body/);
+        }
+      }
+    }
+  });
 });
+

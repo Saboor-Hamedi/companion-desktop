@@ -16,6 +16,8 @@ import {
   type DeckSlideLayout,
 } from './deckSchema.ts';
 import { addNativeChart, addVisualShowcasePanel } from './pptxVisuals.ts';
+import { injectPptxAnimations } from './pptxAnimationInjector.ts';
+import { renderSlideAnimatedGifDataUri } from './slideArtworkRenderer.ts';
 
 export { sanitizeDeckPayload, type DeckExportPayload, type DeckSlideInput, type DeckSlideLayout };
 
@@ -54,31 +56,37 @@ export async function generatePptxBuffer(
     const layout = slideData.layout || (idx === 0 ? 'title' : 'bullets');
     const isCover = layout === 'title';
 
-    // 1. Editorial Cover / Title Slide with right architectural visual panel
+    // 1. Editorial Cover / Title Slide with live animated GIF showcase panel
     if (isCover) {
       slide.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 13.333, h: 0.12, fill: { color: pal.accent } });
-      slide.addShape(pptx.ShapeType.rect, { x: 9.25, y: 0.12, w: 4.083, h: 7.38, fill: { color: pal.surfaceSoft } });
-      slide.addShape(pptx.ShapeType.ellipse, {
-        x: 9.85,
-        y: 2.1,
-        w: 2.9,
-        h: 2.9,
-        fill: { color: pal.accent, transparency: 82 },
-        line: { color: pal.accent, pt: 2 },
+      slide.addShape(pptx.ShapeType.roundRect, {
+        x: 7.7,
+        y: 0.92,
+        w: 4.95,
+        h: 5.65,
+        fill: { color: pal.surfaceSoft },
+        line: { color: pal.border, pt: 1.2 },
+        rectRadius: 0.16,
       });
-      slide.addShape(pptx.ShapeType.ellipse, {
-        x: 11.45,
-        y: 1.55,
-        w: 0.85,
-        h: 0.85,
-        fill: { color: pal.accent2 },
+      const coverUserImg = slideData.image || slideData.gif;
+      const coverGif =
+        coverUserImg && coverUserImg.startsWith('data:image/')
+          ? coverUserImg
+          : renderSlideAnimatedGifDataUri(slideData.scene || slideData.illustration || 'growth-rocket', pal);
+      slide.addImage({
+        data: coverGif,
+        x: 7.82,
+        y: 1.06,
+        w: 4.71,
+        h: 5.37,
+        sizing: { type: 'contain', w: 4.71, h: 5.37 },
       });
 
       if (slideData.kicker) {
         slide.addText(slideData.kicker.toUpperCase(), {
           x: 0.85,
           y: 1.65,
-          w: 7.9,
+          w: 6.5,
           h: 0.36,
           fontFace: FONT,
           fontSize: 12,
@@ -89,10 +97,10 @@ export async function generatePptxBuffer(
       slide.addText(slideData.title || payload.title, {
         x: 0.85,
         y: 2.15,
-        w: 8.0,
-        h: 1.75,
+        w: 6.55,
+        h: 1.85,
         fontFace: FONT,
-        fontSize: 40,
+        fontSize: 38,
         bold: true,
         color: pal.text,
         valign: 'top',
@@ -101,11 +109,11 @@ export async function generatePptxBuffer(
       if (sub) {
         slide.addText(sub, {
           x: 0.85,
-          y: 4.0,
-          w: 7.8,
-          h: 1.25,
+          y: 4.1,
+          w: 6.45,
+          h: 1.35,
           fontFace: FONT,
-          fontSize: 17.5,
+          fontSize: 16.5,
           color: pal.muted,
           valign: 'top',
         });
@@ -638,9 +646,11 @@ export async function generatePptxBuffer(
   });
 
   const rawOut = await pptx.write({ outputType: 'nodebuffer' });
-  const buffer = Buffer.isBuffer(rawOut) ? rawOut : Buffer.from(rawOut as ArrayBuffer);
+  const rawBuffer = Buffer.isBuffer(rawOut) ? rawOut : Buffer.from(rawOut as ArrayBuffer);
+  const tr = payload.transition === 'fade' || payload.transition === 'zoom' ? payload.transition : 'slide';
+  const animatedBuffer = await injectPptxAnimations(rawBuffer, tr);
   return {
-    buffer,
+    buffer: animatedBuffer,
     filename: toSafePptxFilename(payload.title),
   };
 }

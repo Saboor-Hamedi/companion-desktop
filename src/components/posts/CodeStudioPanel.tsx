@@ -73,6 +73,8 @@ export interface CodeStudioPanelProps {
   postBody?: string;
   productType: ProductType;
   files: StudioProjectFiles;
+  /** Incremented by parent (e.g. Themes Gallery) to immediately re-run live preview after external file updates. */
+  autoRunSeq?: number;
   canUseAi: boolean;
   onChangeFiles: (next: StudioProjectFiles) => void;
   onSuggestTitle?: (suggestedTitle: string) => void;
@@ -88,6 +90,7 @@ export function CodeStudioPanel({
   postBody,
   productType,
   files,
+  autoRunSeq,
   canUseAi,
   onChangeFiles,
   onSuggestTitle,
@@ -281,6 +284,15 @@ export function CodeStudioPanel({
     },
     [replacePreviewBlob, title]
   );
+
+  const lastAutoRunRef = useRef(0);
+  useEffect(() => {
+    if (!autoRunSeq || autoRunSeq === lastAutoRunRef.current) return;
+    lastAutoRunRef.current = autoRunSeq;
+    // Ensure preview is visible and immediately run with the latest files
+    if (layout === 'code') setLayout('split');
+    handleRunPreview(filesRef.current);
+  }, [autoRunSeq, handleRunPreview, layout]);
 
   /** Syncs preview visual Edit mode (element picker) to the sandboxed preview iframe. */
   const postInspectMode = useCallback((enabled: boolean) => {

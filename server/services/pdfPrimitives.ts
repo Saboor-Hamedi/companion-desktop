@@ -6,6 +6,7 @@
  */
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import type { DeckSlideInput, SlidePalette } from './deckSchema.ts';
+import { renderSlideCrispPngBuffer } from './slideArtworkRenderer.ts';
 
 export const PAGE_W = 960;
 export const PAGE_H = 540;
@@ -115,7 +116,8 @@ export function drawRectTop(
   });
 }
 
-export function drawVisualArtworkCard(
+export async function drawVisualArtworkCard(
+  pdfDoc: PDFDocument,
   page: PDFPage,
   x: number,
   topY: number,
@@ -127,44 +129,45 @@ export function drawVisualArtworkCard(
   fontReg: PDFFont
 ) {
   drawRectTop(page, x, topY, w, h, pal.surfaceSoft, pal.border, 1);
-  const cx = x + w * 0.5;
-  const cy = PAGE_H - (topY + h * 0.48);
-  const r = Math.min(w, h) * 0.28;
-  page.drawCircle({ x: cx, y: cy, size: r * 1.15, color: hexRgb(pal.accent), opacity: 0.1 });
-  page.drawCircle({
-    x: cx,
-    y: cy,
-    size: r * 0.78,
-    borderColor: hexRgb(pal.accent),
-    borderWidth: 2,
-    opacity: 0.55,
-  });
-  page.drawCircle({ x: cx + r * 0.55, y: cy + r * 0.35, size: r * 0.24, color: hexRgb(pal.accent2), opacity: 0.78 });
-  page.drawCircle({ x: cx - r * 0.45, y: cy - r * 0.28, size: r * 0.16, color: hexRgb(pal.accent), opacity: 0.85 });
-
-  const label = (slide.illustration || slide.scene || slide.kicker || 'Visual Focus')
-    .replace(/[-_]+/g, ' ')
-    .replace(/\b\w/g, (m) => m.toUpperCase());
-  drawWrappedTop(page, label, {
-    x: x + 16,
-    topY: topY + h - 56,
-    maxW: w - 32,
-    font: fontBold,
-    size: 13,
-    color: hexRgb(pal.text),
-    align: 'center',
-    maxLines: 1,
-  });
-  if (slide.imageCaption || slide.subtitle) {
-    drawWrappedTop(page, slide.imageCaption || slide.subtitle || '', {
+  const capText = slide.imageCaption || '';
+  const pad = 10;
+  const imgBoxH = capText ? h - 42 : h - pad * 2;
+  const artKind = slide.illustration || slide.scene || 'financial-growth';
+  try {
+    const pngBytes = renderSlideCrispPngBuffer(artKind, pal);
+    const img = await pdfDoc.embedPng(pngBytes);
+    const scale = Math.min((w - pad * 2) / img.width, imgBoxH / img.height);
+    const dw = img.width * scale;
+    const dh = img.height * scale;
+    page.drawImage(img, {
+      x: x + (w - dw) / 2,
+      y: PAGE_H - topY - pad - imgBoxH + (imgBoxH - dh) / 2,
+      width: dw,
+      height: dh,
+    });
+  } catch {
+    drawWrappedTop(page, artKind.replace(/[-_]+/g, ' '), {
       x: x + 16,
-      topY: topY + h - 34,
+      topY: topY + h * 0.45,
       maxW: w - 32,
+      font: fontBold,
+      size: 13,
+      color: hexRgb(pal.text),
+      align: 'center',
+      maxLines: 1,
+    });
+  }
+
+  if (capText) {
+    drawWrappedTop(page, capText, {
+      x: x + 14,
+      topY: topY + h - 26,
+      maxW: w - 28,
       font: fontReg,
-      size: 10.5,
+      size: 10,
       color: hexRgb(pal.muted),
       align: 'center',
-      maxLines: 2,
+      maxLines: 1,
     });
   }
 }

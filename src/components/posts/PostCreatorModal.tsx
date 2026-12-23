@@ -116,6 +116,7 @@ export function PostCreatorModal({
   const [genre, setGenre] = useState('');
 
   const [studioFiles, setStudioFiles] = useState<StudioProjectFiles>({ ...EMPTY_STUDIO_FILES });
+  const [studioAutoRunSeq, setStudioAutoRunSeq] = useState(0);
   const [interactiveLabel, setInteractiveLabel] = useState('');
   const [pendingFile, setPendingFile] = useState<PendingUploadFile | null>(null);
   const [existingAssets, setExistingAssets] = useState<ProductAssetSummary[]>([]);
@@ -592,6 +593,7 @@ export function PostCreatorModal({
           postBody={content}
           productType={productType}
           files={studioFiles}
+          autoRunSeq={studioAutoRunSeq}
           canUseAi={canUseAi}
           onChangeFiles={handleStudioFilesChange}
           onSuggestTitle={(suggested) => {
@@ -616,11 +618,12 @@ export function PostCreatorModal({
             handleStudioFilesChange(nextFiles);
             if (createdStarter && !title.trim()) setTitle(scene.name);
             selectTab('code');
+            setStudioAutoRunSeq((n) => n + 1);
             notify(
               createdStarter ? `${scene.name} starter ready` : `Applied ${scene.name}`,
               createdStarter
-                ? 'Loaded a playable canvas with this live animated environment. Click Run Preview to test it.'
-                : 'Updated your Code Studio project with this environment and palette. Click Run Preview to see it live.',
+                ? 'Loaded and started a playable canvas with this live animated environment.'
+                : 'Applied this live animated environment and refreshed the preview automatically.',
               'success'
             );
           }}

@@ -6,6 +6,7 @@
  */
 import type PptxGenJSModule from 'pptxgenjs';
 import type { DeckSlideInput, SlidePalette } from './deckSchema.ts';
+import { renderSlideAnimatedGifDataUri } from './slideArtworkRenderer.ts';
 
 export function addVisualShowcasePanel(
   pptx: InstanceType<typeof PptxGenJSModule>,
@@ -18,43 +19,12 @@ export function addVisualShowcasePanel(
   h: number,
   font: string
 ) {
-  const imgRef = slideData.image || slideData.gif;
-  if (imgRef && imgRef.startsWith('data:image/')) {
-    try {
-      slide.addShape(pptx.ShapeType.roundRect, {
-        x,
-        y,
-        w,
-        h,
-        fill: { color: pal.surfaceSoft },
-        line: { color: pal.border, pt: 1 },
-        rectRadius: 0.12,
-      });
-      slide.addImage({
-        data: imgRef,
-        x: x + 0.1,
-        y: y + 0.1,
-        w: w - 0.2,
-        h: slideData.imageCaption ? h - 0.65 : h - 0.2,
-        sizing: { type: 'contain', w: w - 0.2, h: slideData.imageCaption ? h - 0.65 : h - 0.2 },
-      });
-      if (slideData.imageCaption) {
-        slide.addText(slideData.imageCaption, {
-          x: x + 0.18,
-          y: y + h - 0.48,
-          w: w - 0.36,
-          h: 0.38,
-          fontFace: font,
-          fontSize: 10.5,
-          color: pal.muted,
-          align: 'center',
-        });
-      }
-      return;
-    } catch {
-      // Fall through to clean vector artwork panel
-    }
-  }
+  const userImg = slideData.image || slideData.gif;
+  const artKind = slideData.illustration || slideData.scene || 'financial-growth';
+  const imgData =
+    userImg && userImg.startsWith('data:image/')
+      ? userImg
+      : renderSlideAnimatedGifDataUri(artKind, pal);
 
   slide.addShape(pptx.ShapeType.roundRect, {
     x,
@@ -63,57 +33,31 @@ export function addVisualShowcasePanel(
     h,
     fill: { color: pal.surfaceSoft },
     line: { color: pal.border, pt: 1 },
-    rectRadius: 0.14,
-  });
-  const cx = x + w * 0.5;
-  const cy = y + h * 0.44;
-  slide.addShape(pptx.ShapeType.ellipse, {
-    x: cx - 1.15,
-    y: cy - 1.15,
-    w: 2.3,
-    h: 2.3,
-    fill: { color: pal.accent, transparency: 84 },
-    line: { color: pal.accent, pt: 1.5 },
-  });
-  slide.addShape(pptx.ShapeType.ellipse, {
-    x: cx - 0.62,
-    y: cy - 0.62,
-    w: 1.24,
-    h: 1.24,
-    fill: { color: pal.accent2, transparency: 25 },
-  });
-  slide.addShape(pptx.ShapeType.ellipse, {
-    x: cx + 0.55,
-    y: cy - 0.95,
-    w: 0.42,
-    h: 0.42,
-    fill: { color: pal.accent },
+    rectRadius: 0.12,
   });
 
-  const label = (slideData.illustration || slideData.scene || slideData.kicker || 'Visual Diagram')
-    .replace(/[-_]+/g, ' ')
-    .replace(/\b\w/g, (m) => m.toUpperCase());
-  slide.addText(label, {
-    x: x + 0.25,
-    y: y + h - 1.05,
-    w: w - 0.5,
-    h: 0.4,
-    fontFace: font,
-    fontSize: 15,
-    bold: true,
-    color: pal.text,
-    align: 'center',
+  const capText = slideData.imageCaption || '';
+  const imgH = capText ? h - 0.62 : h - 0.16;
+  slide.addImage({
+    data: imgData,
+    x: x + 0.08,
+    y: y + 0.08,
+    w: w - 0.16,
+    h: imgH,
+    sizing: { type: 'contain', w: w - 0.16, h: imgH },
   });
-  if (slideData.imageCaption || slideData.subtitle) {
-    slide.addText(slideData.imageCaption || slideData.subtitle || '', {
-      x: x + 0.3,
-      y: y + h - 0.65,
-      w: w - 0.6,
-      h: 0.48,
+
+  if (capText) {
+    slide.addText(capText, {
+      x: x + 0.18,
+      y: y + h - 0.48,
+      w: w - 0.36,
+      h: 0.38,
       fontFace: font,
-      fontSize: 11,
+      fontSize: 10.5,
       color: pal.muted,
       align: 'center',
+      valign: 'middle',
     });
   }
 }

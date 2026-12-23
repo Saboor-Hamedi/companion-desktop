@@ -266,6 +266,56 @@ CompanionKit.game.loop((dt) => {
   }
 
   let nextJs = files.js;
+
+  // 1. Slide Deck projects (`CompanionKit.deck.mount(...)`): update deck theme, backdropScene, and cover scene cleanly
+  if (/CompanionKit\.deck\.mount\s*\(/.test(nextJs)) {
+    // Strip any previously appended document.body mount that shouldn't sit outside the deck
+    nextJs = nextJs.replace(/\n?CompanionKit\.scene\.mount\(\s*document\.body[\s\S]*?\);\s*/g, '\n');
+    if (/\btheme\s*:\s*['"][^'"]+['"]/.test(nextJs)) {
+      nextJs = nextJs.replace(/(\btheme\s*:\s*)['"][^'"]+['"]/, `$1'${scene.pairedTheme}'`);
+    } else {
+      nextJs = nextJs.replace(
+        /(CompanionKit\.deck\.mount\s*\(\s*[^,]+,\s*\{)/,
+        `$1\n  theme: '${scene.pairedTheme}',`
+      );
+    }
+    if (/\bbackdropScene\s*:\s*['"][^'"]+['"]/.test(nextJs)) {
+      nextJs = nextJs.replace(/(\bbackdropScene\s*:\s*)['"][^'"]+['"]/, `$1'${scene.id}'`);
+    } else {
+      nextJs = nextJs.replace(
+        /(CompanionKit\.deck\.mount\s*\(\s*[^,]+,\s*\{)/,
+        `$1\n  backdropScene: '${scene.id}',`
+      );
+    }
+    if (/\bscene\s*:\s*['"][^'"]+['"]/.test(nextJs)) {
+      nextJs = nextJs.replace(/(\bscene\s*:\s*)['"][^'"]+['"]/, `$1'${scene.id}'`);
+    } else {
+      nextJs = nextJs.replace(/(\bslides\s*:\s*\[\s*\{)/, `$1\n      scene: '${scene.id}',`);
+    }
+    return {
+      createdStarter: false,
+      files: { ...files, js: nextJs.trim() },
+    };
+  }
+
+  // 2. Worksheet projects (`CompanionKit.worksheet.mount(...)`): update theme token cleanly
+  if (/CompanionKit\.worksheet\.mount\s*\(/.test(nextJs)) {
+    nextJs = nextJs.replace(/\n?CompanionKit\.scene\.mount\(\s*document\.body[\s\S]*?\);\s*/g, '\n');
+    if (/\btheme\s*:\s*['"][^'"]+['"]/.test(nextJs)) {
+      nextJs = nextJs.replace(/(\btheme\s*:\s*)['"][^'"]+['"]/, `$1'${scene.pairedTheme}'`);
+    } else {
+      nextJs = nextJs.replace(
+        /(CompanionKit\.worksheet\.mount\s*\(\s*[^,]+,\s*\{)/,
+        `$1\n  theme: '${scene.pairedTheme}',`
+      );
+    }
+    return {
+      createdStarter: false,
+      files: { ...files, js: nextJs.trim() },
+    };
+  }
+
+  // 3. Games, Quizzes & Interactive Web Apps
   if (/CompanionKit\.theme\.apply\(\s*['"][^'"]+['"]\s*\)/.test(nextJs)) {
     nextJs = nextJs.replace(
       /CompanionKit\.theme\.apply\(\s*['"][^'"]+['"]\s*\)/g,
@@ -285,7 +335,7 @@ CompanionKit.game.loop((dt) => {
       /(CompanionKit\.scene\.mount\([^,]+,\s*)['"][^'"]+['"]/g,
       `$1'${scene.id}'`
     );
-  } else if (/CompanionKit\.assets\.drawBackdrop\([^)]+\)/.test(nextJs)) {
+  } else if (/CompanionKit\.assets\.drawBackdrop\([\s\S]*?\)/.test(nextJs)) {
     nextJs = nextJs.replace(
       /CompanionKit\.assets\.drawBackdrop\(\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*['"][^'"]+['"]\s*\)/g,
       `CompanionKit.scene.draw($1, $2, $3, '${scene.id}', performance.now() / 1000)`

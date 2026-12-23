@@ -51,34 +51,33 @@ export async function generatePdfBuffer(
     drawRectTop(page, 0, 0, PAGE_W, PAGE_H, pal.bg);
 
     if (isCover) {
-      // Modern editorial keynote cover: top accent bar + geometric right showcase band
+      // Modern editorial keynote cover: top accent bar + framed full-color artwork panel
       drawRectTop(page, 0, 0, PAGE_W, 8, pal.accent);
-      drawRectTop(page, PAGE_W - 285, 8, 285, PAGE_H - 8, pal.surfaceSoft);
-      page.drawCircle({
-        x: PAGE_W - 142,
-        y: PAGE_H * 0.52,
-        size: 98,
-        color: hexRgb(pal.accent),
-        opacity: 0.14,
-      });
-      page.drawCircle({
-        x: PAGE_W - 142,
-        y: PAGE_H * 0.52,
-        size: 62,
-        borderColor: hexRgb(pal.accent),
-        borderWidth: 2.5,
-        opacity: 0.65,
-      });
-      page.drawCircle({
-        x: PAGE_W - 92,
-        y: PAGE_H * 0.62,
-        size: 22,
-        color: hexRgb(pal.accent2),
-        opacity: 0.85,
-      });
+      const artX = PAGE_W - 386;
+      const artY = 66;
+      const artW = 334;
+      const artH = PAGE_H - 132;
+      const coverImgUrl = slideData.image || slideData.gif;
+      const embeddedCover = coverImgUrl
+        ? await tryEmbedDataImage(pdfDoc, page, coverImgUrl, artX, artY, artW, artH)
+        : false;
+      if (!embeddedCover) {
+        await drawVisualArtworkCard(
+          pdfDoc,
+          page,
+          artX,
+          artY,
+          artW,
+          artH,
+          { ...slideData, illustration: slideData.scene || slideData.illustration || 'growth-rocket', imageCaption: '' },
+          pal,
+          fontBold,
+          fontReg
+        );
+      }
 
-      const coverMaxW = PAGE_W - 370;
-      let y = 132;
+      const coverMaxW = PAGE_W - 468;
+      let y = 128;
       if (slideData.kicker) {
         y = drawWrappedTop(page, slideData.kicker.toUpperCase(), {
           x: MARGIN_X,
@@ -308,7 +307,7 @@ export async function generatePdfBuffer(
         const imgUrl = slideData.image || slideData.gif;
         const embedded = imgUrl ? await tryEmbedDataImage(pdfDoc, page, imgUrl, rightX, contentTop, rightW, panelH) : false;
         if (!embedded) {
-          drawVisualArtworkCard(page, rightX, contentTop, rightW, panelH, slideData, pal, fontBold, fontReg);
+          await drawVisualArtworkCard(pdfDoc, page, rightX, contentTop, rightW, panelH, slideData, pal, fontBold, fontReg);
         }
       }
       continue;
