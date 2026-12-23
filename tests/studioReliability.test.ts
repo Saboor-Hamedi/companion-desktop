@@ -103,7 +103,7 @@ describe('Studio Agent, Diagnostics, Compiler, SDK & Template Reliability (10 Fi
           'document.getElementById("optionalEl")?.classList.add("on");',
           'if (document.getElementById("guardedEl")) { console.log("ok"); }',
           'const app = document.getElementById("app");',
-          'CompanionKit.deck.mount("deckRoot", { title: "Demo", slides: [] });',
+          'CompanionKit.deck.mount("deckRoot", { title: "Demo", slides: [{ layout: "title", title: "Demo" }] });',
         ].join('\n'),
       },
       { checkJsSyntax: checkJsSyntaxWithVm }

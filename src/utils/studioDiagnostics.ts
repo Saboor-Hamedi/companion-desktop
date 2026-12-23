@@ -405,18 +405,19 @@ export function diagnoseStudioProject(
     );
 
     const idCallRe =
-      /(?:getElementById\(\s*['"]([A-Za-z0-9_-]+)['"]\s*\)|querySelector\(\s*['"]#([A-Za-z0-9_-]+)['"]\s*\)|(?:CompanionKit\.(?:deck|worksheet)|CompanionMascots)\.mount\(\s*['"]([A-Za-z0-9_-]+)['"])/g;
+      /(?:getElementById\(\s*['"]([A-Za-z0-9_-]+)['"]\s*\)|querySelector\(\s*['"]#([A-Za-z0-9_-]+)['"]\s*\)|(?:CompanionKit\.(?:deck|worksheet|scene)|CompanionMascots)\.mount\(\s*['"]([A-Za-z0-9_-]+)['"]|CompanionKit\.game\.setupCanvas\(\s*['"]([A-Za-z0-9_-]+)['"])/g;
     const missingReported = new Set<string>();
     let match: RegExpExecArray | null;
     while ((match = idCallRe.exec(jsNoComments)) !== null) {
-      const id = match[1] || match[2] || match[3];
+      const id = match[1] || match[2] || match[3] || match[4];
       if (!id || missingReported.has(id)) continue;
+      const isKitMount = Boolean(match[3] || match[4]);
       // Skip explicitly optional-chained lookups like `document.getElementById('x')?.textContent`
       const afterMatch = jsNoComments.slice(match.index + match[0].length, match.index + match[0].length + 4);
-      if (!match[3] && afterMatch.trimStart().startsWith('?.')) continue;
+      if (!isKitMount && afterMatch.trimStart().startsWith('?.')) continue;
       // Skip explicit `if (document.getElementById('x'))` presence checks
       const beforeMatch = jsNoComments.slice(Math.max(0, match.index - 24), match.index);
-      if (!match[3] && /\bif\s*\(\s*!?\s*(?:document\.)?$/.test(beforeMatch)) continue;
+      if (!isKitMount && /\bif\s*\(\s*!?\s*(?:document\.)?$/.test(beforeMatch)) continue;
 
       const inHtml = htmlIdMap.has(id);
       const createdInJs =
@@ -460,7 +461,7 @@ export function diagnoseStudioProject(
     }
 
     // 5) Sandbox-breaking API warnings (`alert`, `confirm`, `prompt`, `document.write`)
-    const docWriteMatch = /\bdocument\.write\s*\(/.exec(js);
+    const docWriteMatch = /\bdocument\.write\s*\(/.exec(jsNoComments);
     if (docWriteMatch) {
       const loc = offsetToLineCol(js, docWriteMatch.index);
       pushDiag({
@@ -472,6 +473,62 @@ export function diagnoseStudioProject(
         message: `document.write() at line ${loc.line} wipes the preview runtime and breaks game loops.`,
         suggestion: 'Use DOM methods (textContent, createElement, appendChild) instead.',
       });
+    }
+    const dialogMatch = /(?:^|[^\w$.])(?:window\.)?(alert|confirm|prompt)\s*\(/.exec(jsNoComments);
+    if (dialogMatch) {
+      const loc = offsetToLineCol(js, dialogMatch.index);
+      pushDiag({
+        file: 'js',
+        line: loc.line,
+        column: loc.column,
+        severity: 'warning',
+        code: 'SANDBOX_BLOCKING_DIALOG',
+        message: `${dialogMatch[1]}() at line ${loc.line} is blocked or freezes gameplay inside sandboxed previews.`,
+        suggestion: 'Use CompanionKit.ui.showModal(...) or CompanionKit.ui.toast(...) instead.',
+      });
+    }
+
+    // 5b) Empty slide deck check
+    const emptyDeckMatch = /CompanionKit\.deck\.mount\s*\([\s\S]{0,400}\bslides\s*:\s*\[\s*\]/.exec(
+      jsNoComments
+    );
+    if (emptyDeckMatch) {
+      const loc = offsetToLineCol(js, emptyDeckMatch.index);
+      pushDiag({
+        file: 'js',
+        line: loc.line,
+        column: loc.column,
+        severity: 'error',
+        code: 'DECK_EMPTY_SLIDES',
+        message: `CompanionKit.deck.mount() at line ${loc.line} has an empty slides array.`,
+        suggestion: 'Add at least 1 slide object inside the slides array.',
+      });
+    }
+
+    // 5c) Validate explicit CompanionKit.scene IDs against the 12 built-in environments
+    const VALID_SCENE_IDS = new Set([
+      'meadow-clouds', 'highway-rush', 'volcano-embers', 'deep-space',
+      'ocean-waves', 'desert-caravan', 'lantern-twilight', 'snowfall-pine',
+      'forest-fireflies', 'rainy-city', 'science-grid', 'tabletop-felt',
+    ]);
+    const sceneCallRe =
+      /CompanionKit\.scene\.(?:draw\(\s*[^,]+,\s*[^,]+,\s*[^,]+,\s*['"]([A-Za-z0-9_-]+)['"]|mount\(\s*[^,]+,\s*['"]([A-Za-z0-9_-]+)['"])/g;
+    let sceneMatch: RegExpExecArray | null;
+    while ((sceneMatch = sceneCallRe.exec(jsNoComments)) !== null) {
+      const sid = (sceneMatch[1] || sceneMatch[2] || '').toLowerCase();
+      if (sid && !VALID_SCENE_IDS.has(sid)) {
+        const loc = offsetToLineCol(js, sceneMatch.index);
+        pushDiag({
+          file: 'js',
+          line: loc.line,
+          column: loc.column,
+          severity: 'warning',
+          code: 'UNKNOWN_SCENE_ID',
+          message: `Unknown CompanionKit.scene id "${sid}" at line ${loc.line}.`,
+          suggestion: 'Use one of: meadow-clouds, highway-rush, volcano-embers, deep-space, ocean-waves, desert-caravan, lantern-twilight, snowfall-pine, forest-fireflies, rainy-city, science-grid, tabletop-felt.',
+        });
+        break;
+      }
     }
   }
 

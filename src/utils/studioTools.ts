@@ -133,12 +133,12 @@ function findTrimmedLineBlock(
   return found;
 }
 
-/** Strips accidental leading line numbers (`233: ` or `233 | `) if an LLM copied numbered lines into <search>. */
+/** Strips accidental leading line numbers (`233: `, `233 | `, or `>>> 233 | `) if an LLM copied numbered lines into <search>. */
 function stripAccidentalLineNumbers(text: string): string {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   const nonEmpty = lines.filter((l) => l.trim().length > 0);
   if (nonEmpty.length === 0) return text;
-  const lineNumRe = /^\s*\d{1,5}\s*[:|]\s?/;
+  const lineNumRe = /^\s*(?:>>>)?\s*\d{1,5}\s*[:|]\s?/;
   if (!nonEmpty.every((l) => lineNumRe.test(l))) return text;
   return lines.map((l) => l.replace(lineNumRe, '')).join('\n');
 }

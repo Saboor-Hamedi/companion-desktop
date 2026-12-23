@@ -549,8 +549,8 @@ export async function streamCodeStudioAgent(
 
   // Completeness guard: if a fresh build left TODO/placeholder stubs in script.js, replace them cleanly
   if (
-    changed &&
-    kind === 'build' &&
+    codeChanged &&
+    (kind === 'build' || kind === 'edit') &&
     !abortSignal?.aborted &&
     PLACEHOLDER_STUB_RE.test(workingFiles.js)
   ) {
@@ -610,8 +610,9 @@ export async function streamCodeStudioAgent(
             .map((f) => {
               const raw = workingFiles[f].trim();
               if (!raw) return '';
-              const limit = f === 'html' ? 6000 : f === 'css' ? 5000 : 14000;
-              return `--- ${FILE_LABEL[f]} ---\n${raw.slice(0, limit)}`;
+              const limit = f === 'html' ? 8000 : f === 'css' ? 7000 : 26000;
+              const body = raw.length <= limit ? raw : `${raw.slice(0, limit - 4000)}\n/* …middle omitted; see FAILING LINE CONTEXT above… */\n${raw.slice(-4000)}`;
+              return `--- ${FILE_LABEL[f]} (${raw.split('\n').length} lines) ---\n${body}`;
             })
             .filter(Boolean);
 

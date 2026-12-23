@@ -111,8 +111,17 @@ export function buildCompanionDeckJs(): string {
   ${buildCompanionDeckVisualsJs()}
 
   // 7. Studio-Grade Interactive PowerPoint Player + Real .pptx & .pdf Export (CompanionKit.deck)
+  function safeDeckMediaUrl(raw){
+    if(typeof raw!=='string')return '';
+    var s=raw.trim();
+    if(!s||s.length>2000000)return '';
+    if(/^data:image\\/(?:png|jpeg|jpg|gif|webp);base64,[a-z0-9+/=]+$/i.test(s))return s;
+    if(/^https?:\\/\\/[^\\s"'<>]{4,500}$/i.test(s))return s;
+    return '';
+  }
+
   function renderVisualPanelHtml(slide,idx){
-    var imgUrl=slide.image||slide.gif;
+    var imgUrl=safeDeckMediaUrl(slide.image||slide.gif);
     var cap=slide.imageCaption||slide.caption||'';
     if(slide.scene){
       return '<div class="ck-visual-frame" style="padding:0;" data-ck-scene-host="'+esc(slide.scene)+'" data-ck-scene-idx="'+idx+'">'
@@ -147,10 +156,11 @@ export function buildCompanionDeckJs(): string {
     var html='<div class="ck-slide-accent-bar"></div>';
 
     if(layout==='title'){
+      var coverImg=safeDeckMediaUrl(slide.image||slide.gif);
       var coverVisual=slide.scene
         ? '<div class="ck-cover-art" style="padding:0;" data-ck-scene-host="'+esc(slide.scene)+'" data-ck-scene-idx="'+idx+'"></div>'
-        : (slide.image||slide.gif)
-        ? '<div class="ck-cover-art" style="padding:0;"><img class="ck-visual-img" src="'+esc(slide.image||slide.gif)+'" alt="'+esc(slide.title||deck.title)+'" referrerpolicy="no-referrer"/></div>'
+        : coverImg
+        ? '<div class="ck-cover-art" style="padding:0;"><img class="ck-visual-img" src="'+esc(coverImg)+'" alt="'+esc(slide.title||deck.title)+'" referrerpolicy="no-referrer" onerror="this.hidden=true"/></div>'
         : '<div class="ck-cover-art">'+renderDeckIllustration(slide.illustration||'growth-rocket')+'</div>';
       html+='<div class="ck-slide-body"><div class="ck-cover-grid">'
         +'<div style="display:flex;flex-direction:column;justify-content:center;">'
@@ -237,7 +247,9 @@ export function buildCompanionDeckJs(): string {
     var deckData={title:config.title||'Presentation',subtitle:config.subtitle||'',author:config.author||'',theme:themeId,transition:config.transition||'slide',slides:slides};
     var idx=0,lastDir=1,showNotes=false,showRail=true,autoPlay=false,autoTimer=0;
     var transition=String(config.transition||'slide');
+    if(typeof host._ckDeckCleanup==='function'){try{host._ckDeckCleanup();}catch(_){}}
     var activeScene=null;
+    var backdropHandle=null;
 
     host.innerHTML='';
     var shell=document.createElement('div');shell.className='ck-deck-shell';
@@ -248,7 +260,7 @@ export function buildCompanionDeckJs(): string {
     var stageSlideHost=document.createElement('div');stageSlideHost.style.cssText='position:relative;z-index:2;width:100%;height:100%;display:flex;align-items:center;justify-content:center;';
     stage.appendChild(stageSlideHost);
     if(config.backdropScene&&typeof mountScene==='function'){
-      mountScene(stage,config.backdropScene,{lite:true});
+      backdropHandle=mountScene(stage,config.backdropScene,{lite:true});
     }
     var notesEl=document.createElement('aside');notesEl.className='ck-deck-notes';notesEl.style.display='none';
     var nav=document.createElement('footer');nav.className='ck-deck-nav';
@@ -389,17 +401,26 @@ export function buildCompanionDeckJs(): string {
     nav.querySelector('[data-ck-prev]').addEventListener('click',prev);
     nav.querySelector('[data-ck-next]').addEventListener('click',next);
 
-    window.addEventListener('keydown',function(e){
+    function onKey(e){
       if(e.target&&/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;
       if(e.key==='ArrowRight'||e.key===' '){e.preventDefault();next();}
       else if(e.key==='ArrowLeft'){e.preventDefault();prev();}
       else if(e.key==='Home'){e.preventDefault();goTo(0);}
       else if(e.key==='End'){e.preventDefault();goTo(slides.length-1);}
       else if((e.key==='n'||e.key==='N')&&hasAnyNotes){showNotes=!showNotes;renderSlide();}
-    });
+    }
+    window.addEventListener('keydown',onKey);
+    function destroyDeck(){
+      if(autoTimer){clearInterval(autoTimer);autoTimer=0;}
+      destroyScene();
+      if(backdropHandle&&typeof backdropHandle.destroy==='function'){try{backdropHandle.destroy();}catch(_){}}
+      backdropHandle=null;
+      window.removeEventListener('keydown',onKey);
+    }
+    host._ckDeckCleanup=destroyDeck;
 
     renderSlide();
-    return {goTo:goTo,next:next,prev:prev,current:function(){return idx;},getDeck:function(){return clone(deckData);},exportPptx:exportPptx,exportPdf:exportPdf,print:exportPdf};
+    return {goTo:goTo,next:next,prev:prev,current:function(){return idx;},getDeck:function(){return clone(deckData);},exportPptx:exportPptx,exportPdf:exportPdf,print:exportPdf,destroy:destroyDeck};
   }
   `;
 }

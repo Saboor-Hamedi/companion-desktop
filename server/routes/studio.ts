@@ -21,8 +21,19 @@ const exportRateLimit = createRateLimiter({
   message: 'Too many presentation exports right now. Please wait a moment and try again.',
 });
 
+const MAX_EXPORT_CONTENT_BYTES = 6 * 1024 * 1024;
+
+function isOversizedPayload(contentLengthHeader: string | undefined): boolean {
+  const len = Number(contentLengthHeader);
+  return Number.isFinite(len) && len > MAX_EXPORT_CONTENT_BYTES;
+}
+
 studioRouter.post('/export-pptx', requireAuth, exportRateLimit, async (req, res) => {
   try {
+    if (isOversizedPayload(req.headers['content-length'])) {
+      res.status(413).json({ error: 'Presentation payload is too large to export.' });
+      return;
+    }
     const payload = sanitizeDeckPayload(req.body);
     if (!payload) {
       res.status(400).json({ error: 'Invalid slide deck payload. Provide at least one slide.' });
@@ -34,6 +45,7 @@ studioRouter.post('/export-pptx', requireAuth, exportRateLimit, async (req, res)
       'application/vnd.openxmlformats-officedocument.presentationml.presentation'
     );
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Length', String(buffer.length));
     res.status(200).send(buffer);
@@ -45,6 +57,10 @@ studioRouter.post('/export-pptx', requireAuth, exportRateLimit, async (req, res)
 
 studioRouter.post('/export-pdf', requireAuth, exportRateLimit, async (req, res) => {
   try {
+    if (isOversizedPayload(req.headers['content-length'])) {
+      res.status(413).json({ error: 'Presentation payload is too large to export.' });
+      return;
+    }
     const payload = sanitizeDeckPayload(req.body);
     if (!payload) {
       res.status(400).json({ error: 'Invalid slide deck payload. Provide at least one slide.' });
@@ -53,6 +69,7 @@ studioRouter.post('/export-pdf', requireAuth, exportRateLimit, async (req, res) 
     const { buffer, filename } = await generatePdfBuffer(payload);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Length', String(buffer.length));
     res.status(200).send(buffer);

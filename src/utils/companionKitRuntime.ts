@@ -273,7 +273,7 @@ export function buildCompanionKitRuntimeScript(): string {
       if(!window.speechSynthesis||typeof SpeechSynthesisUtterance==='undefined')return;
       window.speechSynthesis.cancel();
       var u=new SpeechSynthesisUtterance(String(text));
-      var isAr=/[\u0600-\u06FF]/.test(String(text));
+      var isAr=/[\\u0600-\\u06FF]/.test(String(text));
       u.lang=lang||(isAr?'ar-SA':'en-US');
       u.rate=isAr?0.85:0.95;
       window.speechSynthesis.speak(u);
@@ -490,7 +490,10 @@ export function buildCompanionKitRuntimeScript(): string {
     return out;
   }
 
-  // 5. Canvas, Fixed Loop, Touch Controls & Progress Persistence
+  // 5. Canvas, Fixed Loop, Input, Touch Controls & Progress Persistence
+  if(typeof CanvasRenderingContext2D!=='undefined'&&!CanvasRenderingContext2D.prototype.roundRect){
+    CanvasRenderingContext2D.prototype.roundRect=function(x,y,w,h,r){var rad=Math.min(Array.isArray(r)?r[0]:(Number(r)||0),w*0.5,h*0.5);this.moveTo(x+rad,y);this.lineTo(x+w-rad,y);this.quadraticCurveTo(x+w,y,x+w,y+rad);this.lineTo(x+w,y+h-rad);this.quadraticCurveTo(x+w,y+h,x+w-rad,y+h);this.lineTo(x+rad,y+h);this.quadraticCurveTo(x,y+h,x,y+h-rad);this.lineTo(x,y+rad);this.quadraticCurveTo(x,y,x+rad,y);this.closePath();return this;};
+  }
   function setupCanvas(target,opts){
     opts=opts||{};
     var canvas=typeof target==='string'?document.getElementById(target)||document.querySelector(target):target;
@@ -506,9 +509,10 @@ export function buildCompanionKitRuntimeScript(): string {
       canvas.width=Math.round(w*dpr);
       canvas.height=Math.round(h*dpr);
       if(opts.fit!==false){
-        var availW=Math.max(240,(window.innerWidth||w)-16);
-        var availH=Math.max(200,(window.innerHeight||h)-(activeHud?74:16));
-        var scale=Math.min(availW/w,availH/h);
+        var pRect=canvas.parentElement?canvas.parentElement.getBoundingClientRect():null;
+        var maxW=(pRect&&pRect.width>120)?Math.min(pRect.width,(window.innerWidth||w)-16):Math.max(240,(window.innerWidth||w)-16);
+        var availH=Math.max(180,(window.innerHeight||h)-(activeHud?74:24));
+        var scale=Math.min(maxW/w,availH/h);
         canvas.style.width=Math.round(w*scale)+'px';
         canvas.style.height=Math.round(h*scale)+'px';
       }else{
@@ -521,23 +525,52 @@ export function buildCompanionKitRuntimeScript(): string {
     window.addEventListener('resize',resize);
     return {canvas:canvas,ctx:ctx,width:w,height:h,resize:resize};
   }
-  function createLoop(onTick){
+  function createLoop(onTick,opts){
+    opts=opts||{};
     var raf=0,running=false,paused=false,last=0;
     function frame(ts){
       if(!running)return;
       if(!last)last=ts;
       var dt=Math.min(0.05,Math.max(0,(ts-last)/1000));
       last=ts;
-      if(!paused&&typeof onTick==='function')onTick(dt,ts);
+      if(!paused&&!document.hidden&&typeof onTick==='function')onTick(dt,ts);
       raf=window.requestAnimationFrame(frame);
     }
-    return {
+    var onVis=function(){if(!document.hidden)last=0;};
+    document.addEventListener('visibilitychange',onVis);
+    var api={
       start:function(){if(running)return;running=true;paused=false;last=0;raf=window.requestAnimationFrame(frame);},
-      stop:function(){running=false;if(raf)window.cancelAnimationFrame(raf);raf=0;},
+      stop:function(){running=false;if(raf)window.cancelAnimationFrame(raf);raf=0;document.removeEventListener('visibilitychange',onVis);},
       pause:function(){paused=true;},
       resume:function(){paused=false;last=0;},
-      isPaused:function(){return paused;}
+      isPaused:function(){return paused;},
+      isRunning:function(){return running;}
     };
+    if(opts.autoStart!==false)api.start();
+    return api;
+  }
+  function createInput(target,opts){
+    opts=opts||{};
+    var canvas=typeof target==='string'?document.getElementById(target)||document.querySelector(target):target;
+    var w=Number(opts.width)||800,h=Number(opts.height)||450;
+    var st={left:false,right:false,up:false,down:false,action:false,pointerDown:false,x:w*0.5,y:h*0.5};
+    var setKey=function(k,v,e){
+      if(k==='ArrowLeft'||k==='a'||k==='A'){st.left=v;if(e)e.preventDefault();}
+      else if(k==='ArrowRight'||k==='d'||k==='D'){st.right=v;if(e)e.preventDefault();}
+      else if(k==='ArrowUp'||k==='w'||k==='W'){st.up=v;if(e)e.preventDefault();}
+      else if(k==='ArrowDown'||k==='s'||k==='S'){st.down=v;if(e)e.preventDefault();}
+      else if(k===' '||k==='Enter'){st.action=v;if(e&&k===' ')e.preventDefault();}
+    };
+    var onKd=function(e){setKey(e.key,true,e);};
+    var onKu=function(e){setKey(e.key,false);};
+    window.addEventListener('keydown',onKd);window.addEventListener('keyup',onKu);
+    var mapPt=function(e){if(!canvas)return;var r=canvas.getBoundingClientRect();if(r.width>0&&r.height>0){st.x=((e.clientX-r.left)/r.width)*w;st.y=((e.clientY-r.top)/r.height)*h;}};
+    var onPd=function(e){st.pointerDown=true;mapPt(e);};
+    var onPm=function(e){mapPt(e);};
+    var onPu=function(){st.pointerDown=false;};
+    if(canvas){canvas.addEventListener('pointerdown',onPd);canvas.addEventListener('pointermove',onPm);window.addEventListener('pointerup',onPu);}
+    st.destroy=function(){window.removeEventListener('keydown',onKd);window.removeEventListener('keyup',onKu);if(canvas){canvas.removeEventListener('pointerdown',onPd);canvas.removeEventListener('pointermove',onPm);window.removeEventListener('pointerup',onPu);}};
+    return st;
   }
   function bindTouchBtn(btn,onDown,onUp){
     var down=function(e){e.preventDefault();if(onDown)onDown();};
@@ -639,6 +672,7 @@ export function buildCompanionKitRuntimeScript(): string {
     game:{
       setupCanvas:setupCanvas,
       loop:createLoop,
+      input:createInput,
       touchControls:mountTouchControls,
       saveBest:saveBest,
       loadBest:loadBest,

@@ -199,9 +199,16 @@ export function applySceneThemeToProject(
         html: `<div class="stage-wrap">
   <header class="hud">
     <span class="hud-title">${scene.name}</span>
-    <span class="hud-meta">Score <strong id="score">0</strong> · Move with Arrows or drag</span>
+    <span class="hud-meta">Score <strong id="score">0</strong> · Best <strong id="best">0</strong> · Lives <strong id="lives">3</strong></span>
   </header>
-  <canvas id="game" tabindex="0"></canvas>
+  <div class="stage-box">
+    <canvas id="game" tabindex="0"></canvas>
+    <div id="overlay" class="overlay hidden">
+      <h2 id="overTitle">Run Complete</h2>
+      <p id="overSub">Press Space or click Play Again</p>
+      <button id="replayBtn" type="button">Play Again</button>
+    </div>
+  </div>
 </div>`,
         css: `* { box-sizing: border-box; }
 html, body { margin: 0; width: 100%; height: 100%; background: var(--ck-bg); color: var(--ck-text); font-family: var(--ck-font); display: grid; place-items: center; padding: 14px; overflow: hidden; }
@@ -209,57 +216,100 @@ html, body { margin: 0; width: 100%; height: 100%; background: var(--ck-bg); col
 .hud { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .hud-title { font-weight: 700; font-family: var(--ck-font-display); }
 .hud-meta { color: var(--ck-muted); }
-canvas { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--ck-radius, 8px); border: 1px solid var(--ck-border); touch-action: none; outline: none; }`,
+.stage-box { position: relative; width: 100%; aspect-ratio: 16 / 9; }
+canvas { display: block; width: 100%; height: 100%; border-radius: var(--ck-radius, 8px); border: 1px solid var(--ck-border); touch-action: none; outline: none; }
+.overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: rgba(10,15,26,0.72); backdrop-filter: blur(3px); border-radius: var(--ck-radius, 8px); color: #f8fafc; }
+.overlay.hidden { display: none; }
+.overlay h2 { margin: 0; font-size: 24px; }
+.overlay p { margin: 0 0 6px; font-size: 13px; color: #cbd5e1; }
+.overlay button { background: var(--ck-accent); color: var(--ck-accent-ink); border: none; border-radius: var(--ck-radius, 8px); padding: 8px 18px; font-weight: 700; cursor: pointer; }`,
         js: `CompanionKit.theme.apply('${scene.pairedTheme}');
 const canvas = document.getElementById('game');
 const scoreEl = document.getElementById('score');
+const bestEl = document.getElementById('best');
+const livesEl = document.getElementById('lives');
+const overlay = document.getElementById('overlay');
+const overTitle = document.getElementById('overTitle');
+const overSub = document.getElementById('overSub');
+const replayBtn = document.getElementById('replayBtn');
 const W = 720, H = 405;
 const { ctx } = CompanionKit.game.setupCanvas(canvas, { width: W, height: H });
+const best = CompanionKit.game.bestScore('scene-${scene.id}');
+const input = CompanionKit.game.input(canvas, { width: W, height: H });
 
-let elapsed = 0, score = 0;
-const player = { x: W * 0.5, y: H - 46, r: 16 };
-const star = { x: W * 0.3, y: 40, vy: 140 };
-const keys = { left: false, right: false };
+let elapsed = 0, score = 0, lives = 3, active = true;
+const player = { x: W * 0.5, y: H - 44, r: 17 };
+const star = { x: W * 0.3, y: -18, vy: 150, kind: 'star' };
 
+function sync() {
+  scoreEl.textContent = String(score);
+  bestEl.textContent = String(best.get());
+  livesEl.textContent = String(lives);
+}
+function spawn() {
+  star.x = 40 + Math.random() * (W - 80);
+  star.y = -18;
+  star.vy = Math.min(350, 150 + score * 1.4);
+  star.kind = score > 0 && score % 40 === 0 ? 'gem' : 'star';
+}
+function restart() {
+  score = 0; lives = 3; active = true;
+  player.x = W * 0.5;
+  overlay.classList.add('hidden');
+  sync(); spawn();
+}
+replayBtn.addEventListener('click', restart);
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') e.preventDefault();
-  if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = true;
-  if (e.key === 'ArrowRight' || e.key === 'd') keys.right = true;
-});
-window.addEventListener('keyup', (e) => {
-  if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = false;
-  if (e.key === 'ArrowRight' || e.key === 'd') keys.right = false;
+  if (!active && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); restart(); }
 });
 canvas.addEventListener('pointermove', (e) => {
+  if (!active) return;
   const rect = canvas.getBoundingClientRect();
   if (rect.width > 0) player.x = ((e.clientX - rect.left) / rect.width) * W;
 });
 
+sync();
 CompanionKit.game.loop((dt) => {
   elapsed += dt;
-  if (keys.left) player.x -= 360 * dt;
-  if (keys.right) player.x += 360 * dt;
-  player.x = Math.max(24, Math.min(W - 24, player.x));
+  if (active) {
+    if (input.left) player.x -= 390 * dt;
+    if (input.right) player.x += 390 * dt;
+    player.x = Math.max(24, Math.min(W - 24, player.x));
 
-  star.y += star.vy * dt;
-  if (Math.hypot(star.x - player.x, star.y - player.y) < player.r + 16) {
-    score += 10;
-    scoreEl.textContent = String(score);
-    CompanionKit.fx.play('star');
-    star.x = 40 + Math.random() * (W - 80);
-    star.y = -18;
-    star.vy = Math.min(340, 140 + score * 1.4);
-  } else if (star.y > H + 20) {
-    star.x = 40 + Math.random() * (W - 80);
-    star.y = -18;
+    star.y += star.vy * dt;
+    if (Math.hypot(star.x - player.x, star.y - player.y) < player.r + 17) {
+      score += star.kind === 'gem' ? 20 : 10;
+      best.set(score);
+      CompanionKit.fx.play(star.kind === 'gem' ? 'star' : 'correct');
+      sync(); spawn();
+    } else if (star.y > H + 20) {
+      lives -= 1;
+      CompanionKit.fx.play('tryAgain');
+      sync();
+      if (lives <= 0) {
+        active = false;
+        overTitle.textContent = 'Game Over';
+        overSub.textContent = 'Score ' + score + ' · Best ' + best.get();
+        overlay.classList.remove('hidden');
+      } else {
+        spawn();
+      }
+    }
   }
 
   CompanionKit.scene.draw(ctx, W, H, '${scene.id}', elapsed);
-  CompanionKit.assets.drawSprite(ctx, 'star', star.x, star.y, 26, { color: '#f5b82e' });
+  if (active) {
+    CompanionKit.assets.drawSprite(ctx, star.kind, star.x, star.y, 28, {
+      color: star.kind === 'gem' ? '#38bdf8' : '#f5b82e',
+    });
+  }
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
   ctx.arc(player.x, player.y, player.r, 0, Math.PI * 2);
   ctx.fill();
+  ctx.strokeStyle = 'rgba(15,23,42,0.35)';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
 });`,
       },
     };
@@ -328,6 +378,11 @@ CompanionKit.game.loop((dt) => {
   if (/CompanionKit\.scene\.draw\([^)]*['"][^'"]+['"]/.test(nextJs)) {
     nextJs = nextJs.replace(
       /(CompanionKit\.scene\.draw\([^,]+,[^,]+,[^,]+,\s*)['"][^'"]+['"]/g,
+      `$1'${scene.id}'`
+    );
+  } else if (/\b(?:SCENE_ID|sceneId)\s*=\s*['"][^'"]+['"]/.test(nextJs)) {
+    nextJs = nextJs.replace(
+      /(\b(?:SCENE_ID|sceneId)\s*=\s*)['"][^'"]+['"]/g,
       `$1'${scene.id}'`
     );
   } else if (/CompanionKit\.scene\.mount\([^)]*['"][^'"]+['"]/.test(nextJs)) {

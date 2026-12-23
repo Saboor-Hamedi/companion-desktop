@@ -197,6 +197,7 @@ renderQuestion();`,
   <div class="hud">
     <div class="hud-stats">
       <span>Score <strong id="score">0</strong></span>
+      <span>Streak <strong id="streak">0</strong></span>
       <span>Best <strong id="best">0</strong></span>
       <span>Lives <strong id="lives">3</strong></span>
     </div>
@@ -207,13 +208,14 @@ renderQuestion();`,
   </div>
   <div class="stage">
     <canvas id="game" tabindex="0"></canvas>
-    <div id="overlay" class="overlay hidden">
-      <h2 id="overlayTitle">Game Over</h2>
-      <p id="overlaySub">Press Space or click Play Again</p>
-      <button id="playAgainBtn" type="button">Play Again</button>
+    <div id="overlay" class="overlay">
+      <span class="overlay-kicker">Arcade Starter</span>
+      <h2 id="overlayTitle">Star Catcher</h2>
+      <p id="overlaySub">Catch falling stars &amp; gems while dodging space debris. Arrows, A/D, or drag to steer.</p>
+      <button id="playAgainBtn" type="button">Start Game</button>
     </div>
   </div>
-  <p class="hint">Move with Arrow / A-D keys or drag/touch · Press P to pause</p>
+  <p class="hint">Arrows / A-D or drag/touch to move · P to pause · Space to start</p>
 </div>`,
       css: `* { box-sizing: border-box; }
 html, body {
@@ -221,22 +223,24 @@ html, body {
   font-family: var(--ck-font, system-ui, -apple-system, sans-serif);
   display: grid; place-items: center; overflow: hidden; padding: 12px;
 }
-.game-shell { width: min(96vw, 720px); display: flex; flex-direction: column; gap: 10px; }
-.hud { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
-.hud-stats { display: flex; gap: 16px; }
+.game-shell { width: min(96vw, 760px); display: flex; flex-direction: column; gap: 10px; }
+.hud { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.hud-stats { display: flex; gap: 16px; flex-wrap: wrap; }
 .hud-btns { display: flex; gap: 6px; }
-.hud button, .overlay button { background: var(--ck-accent, #38bdf8); color: var(--ck-accent-ink, #061523); border: none; border-radius: var(--ck-radius, 8px); padding: 6px 13px; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.hud button, .overlay button { background: var(--ck-accent, #38bdf8); color: var(--ck-accent-ink, #061523); border: none; border-radius: var(--ck-radius, 8px); padding: 7px 14px; font-size: 12.5px; font-weight: 700; cursor: pointer; }
 .hud button#pauseBtn { background: var(--ck-surface-soft, #172033); color: var(--ck-text, #f8fafc); border: 1px solid var(--ck-border, rgba(148,163,184,0.22)); }
 .stage { position: relative; width: 100%; aspect-ratio: 16 / 9; }
 canvas { display: block; width: 100%; height: 100%; border-radius: var(--ck-radius, 8px); border: 1px solid var(--ck-border, rgba(148,163,184,0.22)); touch-action: none; outline: none; }
-.overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: rgba(7,11,20,0.82); border-radius: var(--ck-radius, 8px); }
+.overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 20px; text-align: center; background: rgba(7,11,20,0.72); backdrop-filter: blur(3px); border-radius: var(--ck-radius, 8px); }
 .overlay.hidden { display: none; }
-.overlay h2 { margin: 0; font-size: 24px; font-family: var(--ck-font-display, inherit); }
-.overlay p { margin: 0 0 6px; font-size: 13px; color: var(--ck-muted, #94a3b8); }
+.overlay-kicker { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ck-accent, #38bdf8); }
+.overlay h2 { margin: 0; font-size: 26px; font-family: var(--ck-font-display, inherit); }
+.overlay p { margin: 0 0 8px; max-width: 44ch; font-size: 13px; line-height: 1.5; color: var(--ck-muted, #94a3b8); }
 .hint { margin: 0; font-size: 12px; color: var(--ck-muted, #94a3b8); text-align: center; }`,
       js: `CompanionKit.theme.apply('arcade-midnight');
 const canvas = document.getElementById('game');
 const scoreEl = document.getElementById('score');
+const streakEl = document.getElementById('streak');
 const bestEl = document.getElementById('best');
 const livesEl = document.getElementById('lives');
 const pauseBtn = document.getElementById('pauseBtn');
@@ -250,45 +254,54 @@ const LOGICAL_W = 640;
 const LOGICAL_H = 360;
 const { ctx } = CompanionKit.game.setupCanvas(canvas, { width: LOGICAL_W, height: LOGICAL_H });
 const bestTracker = CompanionKit.game.bestScore('arcade-starter');
+const input = CompanionKit.game.input(canvas, { width: LOGICAL_W, height: LOGICAL_H });
 
 const state = {
-  mode: 'playing',
+  mode: 'menu',
+  elapsed: 0,
   score: 0,
+  streak: 0,
   lives: 3,
-  player: { x: LOGICAL_W / 2, y: LOGICAL_H - 30, w: 96, h: 12, speed: 440 },
-  orb: { x: 180, y: 20, r: 12, vy: 175, kind: 'star' },
+  shake: 0,
+  player: { x: LOGICAL_W / 2, y: LOGICAL_H - 30, w: 98, h: 12, speed: 460 },
+  orb: { x: 180, y: -18, r: 13, vy: 175, kind: 'star' },
   particles: [],
-  keys: { left: false, right: false },
+  popups: [],
 };
 
 function spawnOrb() {
-  state.orb.x = 32 + Math.random() * (LOGICAL_W - 64);
-  state.orb.y = -16;
-  state.orb.vy = Math.min(440, 175 + state.score * 12);
+  state.orb.x = 34 + Math.random() * (LOGICAL_W - 68);
+  state.orb.y = -18;
+  state.orb.vy = Math.min(430, 175 + state.score * 9);
   state.orb.kind = state.score > 0 && state.score % 5 === 0 ? 'gem' : 'star';
 }
 
 function spawnBurst(x, y, color) {
-  for (let i = 0; i < 12; i++) {
-    const a = (Math.PI * 2 * i) / 12 + Math.random() * 0.35;
-    const sp = 75 + Math.random() * 145;
+  for (let i = 0; i < 14; i++) {
+    const a = (Math.PI * 2 * i) / 14 + Math.random() * 0.3;
+    const sp = 80 + Math.random() * 150;
     state.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.45, color });
   }
 }
 
+function addPopup(text, x, y, color) {
+  state.popups.push({ text, x, y, life: 0.65, color });
+}
+
 function syncHud() {
   scoreEl.textContent = String(state.score);
+  streakEl.textContent = String(state.streak);
   bestEl.textContent = String(bestTracker.get());
   livesEl.textContent = String(state.lives);
   pauseBtn.textContent = state.mode === 'paused' ? 'Resume' : 'Pause';
 }
 
 function togglePause() {
-  if (state.mode === 'gameover') return;
+  if (state.mode !== 'playing' && state.mode !== 'paused') return;
   state.mode = state.mode === 'paused' ? 'playing' : 'paused';
   if (state.mode === 'paused') {
     overlayTitle.textContent = 'Paused';
-    overlaySub.textContent = 'Press P or click Resume to continue';
+    overlaySub.textContent = 'Press P or click Resume to jump back in.';
     playAgainBtn.textContent = 'Resume';
     overlayEl.classList.remove('hidden');
   } else {
@@ -297,29 +310,29 @@ function togglePause() {
   syncHud();
 }
 
-function resetGame() {
+function startGame() {
   state.mode = 'playing';
   state.score = 0;
+  state.streak = 0;
   state.lives = 3;
+  state.shake = 0;
   state.particles = [];
+  state.popups = [];
   state.player.x = LOGICAL_W / 2;
   overlayEl.classList.add('hidden');
   playAgainBtn.textContent = 'Play Again';
+  CompanionKit.fx.play('tap');
   syncHud();
   spawnOrb();
   canvas.focus();
 }
 
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === ' ') e.preventDefault();
-  if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') state.keys.left = true;
-  if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') state.keys.right = true;
   if (e.key === 'p' || e.key === 'P') togglePause();
-  if (e.key === ' ' && state.mode === 'gameover') resetGame();
-});
-window.addEventListener('keyup', (e) => {
-  if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') state.keys.left = false;
-  if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') state.keys.right = false;
+  if ((e.key === ' ' || e.key === 'Enter') && (state.mode === 'menu' || state.mode === 'gameover')) {
+    e.preventDefault();
+    startGame();
+  }
 });
 canvas.addEventListener('pointermove', (e) => {
   if (state.mode !== 'playing') return;
@@ -327,29 +340,47 @@ canvas.addEventListener('pointermove', (e) => {
   if (rect.width > 0) state.player.x = ((e.clientX - rect.left) / rect.width) * LOGICAL_W;
 });
 pauseBtn.addEventListener('click', togglePause);
-restartBtn.addEventListener('click', resetGame);
-playAgainBtn.addEventListener('click', () => (state.mode === 'paused' ? togglePause() : resetGame()));
+restartBtn.addEventListener('click', startGame);
+playAgainBtn.addEventListener('click', () => (state.mode === 'paused' ? togglePause() : startGame()));
 
 function update(dt) {
+  state.elapsed += dt;
+  if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 28);
+  for (let i = state.particles.length - 1; i >= 0; i--) {
+    const p = state.particles[i];
+    p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
+    if (p.life <= 0) state.particles.splice(i, 1);
+  }
+  for (let i = state.popups.length - 1; i >= 0; i--) {
+    const pop = state.popups[i];
+    pop.y -= 42 * dt; pop.life -= dt;
+    if (pop.life <= 0) state.popups.splice(i, 1);
+  }
   if (state.mode !== 'playing') return;
-  const { player, orb, keys } = state;
-  if (keys.left) player.x -= player.speed * dt;
-  if (keys.right) player.x += player.speed * dt;
+
+  const { player, orb } = state;
+  if (input.left) player.x -= player.speed * dt;
+  if (input.right) player.x += player.speed * dt;
   player.x = Math.max(player.w / 2, Math.min(LOGICAL_W - player.w / 2, player.x));
 
   orb.y += orb.vy * dt;
   const hitY = orb.y + orb.r >= player.y && orb.y - orb.r <= player.y + player.h;
   const hitX = Math.abs(orb.x - player.x) <= player.w / 2 + orb.r;
   if (hitY && hitX) {
-    const pts = orb.kind === 'gem' ? 3 : 1;
+    state.streak += 1;
+    const bonus = state.streak >= 5 ? 2 : 1;
+    const pts = (orb.kind === 'gem' ? 3 : 1) * bonus;
     state.score += pts;
     bestTracker.set(state.score);
     CompanionKit.fx.play(orb.kind === 'gem' ? 'star' : 'correct');
     spawnBurst(orb.x, player.y, orb.kind === 'gem' ? '#38bdf8' : '#f5b82e');
+    addPopup('+' + pts + (bonus > 1 ? ' ×2' : ''), orb.x, player.y - 14, orb.kind === 'gem' ? '#38bdf8' : '#fde047');
     syncHud();
     spawnOrb();
   } else if (orb.y - orb.r > LOGICAL_H) {
     state.lives -= 1;
+    state.streak = 0;
+    state.shake = 7;
     CompanionKit.fx.play('tryAgain');
     spawnBurst(orb.x, LOGICAL_H - 8, '#f87171');
     syncHud();
@@ -363,33 +394,44 @@ function update(dt) {
       spawnOrb();
     }
   }
-
-  for (let i = state.particles.length - 1; i >= 0; i--) {
-    const p = state.particles[i];
-    p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
-    if (p.life <= 0) state.particles.splice(i, 1);
-  }
 }
 
 function render() {
-  CompanionKit.assets.drawBackdrop(ctx, LOGICAL_W, LOGICAL_H, 'space');
+  ctx.save();
+  if (state.shake > 0) {
+    ctx.translate((Math.random() - 0.5) * state.shake, (Math.random() - 0.5) * state.shake);
+  }
+  CompanionKit.scene.draw(ctx, LOGICAL_W, LOGICAL_H, 'deep-space', state.elapsed);
   const { player, orb } = state;
-  CompanionKit.assets.drawSprite(ctx, orb.kind, orb.x, orb.y, orb.r * 2.1, {
-    color: orb.kind === 'gem' ? '#38bdf8' : '#f5b82e',
-  });
+  if (state.mode !== 'menu') {
+    CompanionKit.assets.drawSprite(ctx, orb.kind, orb.x, orb.y, orb.r * 2.2, {
+      color: orb.kind === 'gem' ? '#38bdf8' : '#f5b82e',
+    });
+  }
   ctx.fillStyle = '#f8fafc';
   ctx.beginPath();
   ctx.roundRect(player.x - player.w / 2, player.y, player.w, player.h, 6);
   ctx.fill();
+  ctx.fillStyle = 'rgba(56,189,248,0.85)';
+  ctx.fillRect(player.x - player.w * 0.25, player.y + 3, player.w * 0.5, 4);
   for (const p of state.particles) {
     ctx.globalAlpha = Math.max(0, p.life / 0.45);
     ctx.fillStyle = p.color;
     ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
   }
   ctx.globalAlpha = 1;
+  ctx.font = '700 13px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  for (const pop of state.popups) {
+    ctx.globalAlpha = Math.max(0, pop.life / 0.65);
+    ctx.fillStyle = pop.color;
+    ctx.fillText(pop.text, pop.x, pop.y);
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
 }
 
-resetGame();
+syncHud();
 CompanionKit.game.loop((dt) => { update(dt); render(); });`,
     },
   },

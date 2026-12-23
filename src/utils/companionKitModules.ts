@@ -284,8 +284,8 @@ export function buildCompanionKitExtraJs(): string {
         total++;
         var inp=node.querySelector('[data-ws-input]');
         var fb=node.querySelector('[data-ws-fb]');
-        var val=(inp?inp.value:'').replace(/\s+/g,' ').trim().toLowerCase();
-        var accepted=(Array.isArray(it.answer)?it.answer:String(it.answer||'').split('|')).map(function(a){return String(a).replace(/\s+/g,' ').trim().toLowerCase();}).filter(Boolean);
+        var val=(inp?inp.value:'').replace(/\\s+/g,' ').trim().toLowerCase();
+        var accepted=(Array.isArray(it.answer)?it.answer:String(it.answer||'').split('|')).map(function(a){return String(a).replace(/\\s+/g,' ').trim().toLowerCase();}).filter(Boolean);
         if(inp)inp.classList.remove('ok','no');
         if(val&&accepted.indexOf(val)!==-1){
           earned++;

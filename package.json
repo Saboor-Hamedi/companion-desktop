@@ -35,7 +35,7 @@
     "make:icons": "tauri icon src-tauri/icons/icon.png",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/companion.test.ts tests/agents.test.ts tests/studioReliability.test.ts",
+    "test": "tsx --test tests/companion.test.ts tests/agents.test.ts tests/studioReliability.test.ts tests/studioHardening.test.ts",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
     "test:all": "npm run typecheck && npm run test && npm run test:rust",
     "cargo:check": "cargo check --manifest-path src-tauri/Cargo.toml",

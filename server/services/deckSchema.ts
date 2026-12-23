@@ -129,12 +129,41 @@ function cleanList(val: unknown, maxItems: number, maxLen: number): string[] {
   return val.map((item) => cleanText(item, maxLen)).filter(Boolean).slice(0, maxItems);
 }
 
+function isPrivateHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    h === 'localhost' ||
+    h === '0.0.0.0' ||
+    h === '::1' ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal') ||
+    h.startsWith('127.') ||
+    h.startsWith('10.') ||
+    h.startsWith('169.254.') ||
+    h.startsWith('192.168.') ||
+    /^172\.(?:1[6-9]|2\d|3[01])\./.test(h) ||
+    /^(?:fc|fd|fe80)/i.test(h)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function cleanImageRef(val: unknown): string | undefined {
   if (typeof val !== 'string') return undefined;
   const s = val.trim();
   if (!s || s.length > 2_000_000) return undefined;
   if (/^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[a-z0-9+/=]+$/i.test(s)) return s;
-  if (/^https?:\/\/[^\s"'<>]{4,500}$/i.test(s)) return s;
+  if (/^https?:\/\/[^\s"'<>]{4,500}$/i.test(s)) {
+    try {
+      const parsed = new URL(s);
+      if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && !isPrivateHost(parsed.hostname)) {
+        return parsed.toString();
+      }
+    } catch {
+      return undefined;
+    }
+  }
   return undefined;
 }
 
